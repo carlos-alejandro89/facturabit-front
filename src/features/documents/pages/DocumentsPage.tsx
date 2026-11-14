@@ -82,7 +82,11 @@ function mapDocument(document: FiscalDocumentRecord): FiscalDocument {
   };
 }
 
-export function DocumentsPage() {
+interface DocumentsPageProps {
+  onCreateInvoice?: () => void;
+}
+
+export function DocumentsPage({ onCreateInvoice }: DocumentsPageProps) {
   const [query, setQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState<(typeof filters)[number]>("Todos");
   const [selectedIssuer, setSelectedIssuer] = useState("");
@@ -201,7 +205,7 @@ export function DocumentsPage() {
         description="Consulta, descarga y administra los comprobantes fiscales de tus emisores."
         action={
           <>
-            <PanelHeaderButton label="Nuevo CFDI"><FilePlus2 size={17} strokeWidth={1.7} /></PanelHeaderButton>
+            <PanelHeaderButton label="Nuevo CFDI" onClick={onCreateInvoice}><FilePlus2 size={17} strokeWidth={1.7} /></PanelHeaderButton>
             <PanelHeaderIconButton label="Más opciones"><EllipsisVertical size={17} strokeWidth={1.7} /></PanelHeaderIconButton>
           </>
         }

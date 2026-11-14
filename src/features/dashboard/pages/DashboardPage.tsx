@@ -26,6 +26,7 @@ import { useInitialLoading } from "../../../shared/hooks/useInitialLoading";
 import { EmittersPage } from "../../emitters/pages/EmittersPage";
 import { DocumentsPage } from "../../documents/pages/DocumentsPage";
 import { ApiIntegrationsPage } from "../../integrations/pages/ApiIntegrationsPage";
+import { NewInvoicePage } from "../../invoices/pages/NewInvoicePage";
 import { clearSession, getSession } from "../../auth/services/authService";
 import { createLogoutSoundDataUri } from "../../auth/utils/errorSound";
 import {
@@ -90,7 +91,7 @@ export function DashboardPage() {
   const [planActivated, setPlanActivated] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [activeView, setActiveView] = useState<"summary" | "documents" | "emitters" | "integrations">("summary");
+  const [activeView, setActiveView] = useState<"summary" | "documents" | "emitters" | "integrations" | "invoice">("summary");
   const isSummaryLoading = useInitialLoading();
   const firstName = session?.fullName.trim().split(/\s+/)[0] || registration?.fullName.trim().split(/\s+/)[0] || "Usuario";
   const initials = session?.fullName
@@ -204,8 +205,10 @@ export function DashboardPage() {
               onCancel={() => setShowPayment(false)}
               onComplete={completePayment}
             />
+          ) : activeView === "invoice" ? (
+            <NewInvoicePage onBack={() => setActiveView("documents")} />
           ) : activeView === "documents" ? (
-            <DocumentsPage />
+            <DocumentsPage onCreateInvoice={() => setActiveView("invoice")} />
           ) : activeView === "emitters" ? (
             <EmittersPage />
           ) : activeView === "integrations" ? (
@@ -240,6 +243,7 @@ export function DashboardPage() {
                   <button
                     className="group relative inline-flex h-10 shrink-0 items-center gap-2.5 overflow-hidden rounded-xl bg-[var(--color-accent)] px-4 text-[.7rem] font-bold text-[var(--color-brand-deep)] shadow-[0_9px_22px_rgba(255,183,45,.2)] transition-all duration-300 ease-out hover:-translate-y-0.5 hover:shadow-[0_13px_28px_rgba(255,183,45,.34)] active:translate-y-0"
                     type="button"
+                    onClick={() => setActiveView("invoice")}
                   >
                     <span className="absolute inset-y-0 -left-10 w-7 -skew-x-12 bg-white/35 transition-all duration-500 ease-out group-hover:left-[115%]" />
                     <FilePlus2 className="relative transition-transform duration-300 group-hover:rotate-6 group-hover:scale-110" size={17} strokeWidth={1.8} />
@@ -346,10 +350,18 @@ export function DashboardPage() {
                   [FilePlus2, "Emitir un CFDI", "Crea una nueva factura"],
                   [FileCheck2, "Consultar folio", "Revisa su estado fiscal"],
                   [Users, "Cambiar entidad", "Administra otro RFC"],
-                ].map(([Icon, title, text]) => {
+                ].map(([Icon, title, text], index) => {
                   const ActionIcon = Icon as typeof FilePlus2;
                   return (
-                    <button className="quick-action" key={title as string}>
+                    <button
+                      className="quick-action"
+                      key={title as string}
+                      onClick={() => {
+                        if (index === 0) setActiveView("invoice");
+                        if (index === 1) setActiveView("documents");
+                        if (index === 2) setActiveView("emitters");
+                      }}
+                    >
                       <span>
                         <ActionIcon />
                       </span>
