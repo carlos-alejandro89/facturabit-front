@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowRight,
   BadgeCheck,
@@ -6,6 +6,8 @@ import {
   Braces,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Code2,
   CreditCard,
   Database,
@@ -14,16 +16,17 @@ import {
   Menu,
   PackageOpen,
   ReceiptText,
-  ShieldCheck,
   UsersRound,
   Workflow,
   X,
-  Zap,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import pepeGuide from "../../../assets/brand/pepe-guide.png";
+import heroAutofacturacion from "../../../assets/landing/hero/autofacturacion.png";
+import heroBovedaDigital from "../../../assets/landing/hero/boveda-digital.png";
+import heroIntegraciones from "../../../assets/landing/hero/integraciones.png";
+import heroPanelCarti from "../../../assets/landing/hero/panel-carti.png";
 import { Brand } from "../../../shared/components/Brand";
-import { InvoiceVisual } from "../components/InvoiceVisual";
 
 const features = [
   {
@@ -121,9 +124,57 @@ const plans = [
   },
 ];
 
+const heroSlides = [
+  {
+    image: heroAutofacturacion,
+    icon: ReceiptText,
+    label: "Autofacturación",
+    title: "Convierte cada ticket en una factura, sin filas ni llamadas.",
+    text: "Tus clientes capturan sus datos, localizan su compra y descargan su CFDI desde un portal diseñado para tu negocio.",
+    points: ["Consulta por ticket o folio", "Entrega automática de XML y PDF"],
+    href: "#soluciones-empresariales",
+  },
+  {
+    image: heroBovedaDigital,
+    icon: Database,
+    label: "Bóveda Digital",
+    title: "Tus comprobantes, organizados y disponibles cuando los necesitas.",
+    text: "Centraliza XML y PDF, conserva la trazabilidad de tus documentos y consulta tu información fiscal desde un solo lugar.",
+    points: ["Resguardo centralizado", "Consulta clara por emisor y periodo"],
+    href: "#soluciones-empresariales",
+  },
+  {
+    image: heroIntegraciones,
+    icon: Workflow,
+    label: "Integraciones",
+    title: "Conecta la facturación con los sistemas que ya mueven tu empresa.",
+    text: "Integra emisión, cancelación y consulta de CFDI mediante una API clara, segura y preparada para tu operación.",
+    points: ["API JSON para tus aplicaciones", "Flujos adaptados a tu operación"],
+    href: "/desarrolladores",
+  },
+  {
+    image: heroPanelCarti,
+    icon: FileSignature,
+    label: "Panel Carti",
+    title: "Control fiscal visible, simple y listo para trabajar.",
+    text: "Administra emisores, certificados, clientes y comprobantes desde una experiencia diseñada para reducir pasos y errores.",
+    points: ["Múltiples emisores en una cuenta", "Seguimiento de CFDI y certificados"],
+    href: "#beneficios",
+  },
+];
+
 export function LandingPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [openFaq, setOpenFaq] = useState(0);
+  const [heroSlide, setHeroSlide] = useState(0);
+  const [heroPaused, setHeroPaused] = useState(false);
+  const activeHero = heroSlides[heroSlide];
+  const moveHero = (direction: number) => setHeroSlide((current) => (current + direction + heroSlides.length) % heroSlides.length);
+  useEffect(() => {
+    if (heroPaused || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const timer = window.setInterval(() => setHeroSlide((current) => (current + 1) % heroSlides.length), 7000);
+    return () => window.clearInterval(timer);
+  }, [heroPaused]);
   return (
     <main className="min-h-screen overflow-hidden bg-[var(--color-surface)] pt-20 text-[var(--color-ink)]">
       <header className="fixed inset-x-0 top-0 z-50 border-b border-[var(--color-border)] bg-white/95 shadow-[0_8px_30px_rgba(15,61,56,.06)] backdrop-blur-md">
@@ -182,53 +233,42 @@ export function LandingPage() {
           </div>
         )}
       </header>
-      <section className="hero-grid relative bg-[var(--color-brand)] text-white">
+      <section className="relative overflow-hidden bg-[var(--color-brand)] pt-3 text-white sm:pt-5">
         <div className="hero-glow" />
-        <div className="container-shell relative grid min-h-[610px] items-center gap-10 py-12 lg:grid-cols-[.92fr_1.08fr] lg:py-14">
-          <div className="max-w-[620px]">
-            <div className="eyebrow">
-              <Zap size={15} fill="currentColor" /> Facturación inteligente para
-              México
+        <div className="container-shell relative">
+          <div className="relative left-1/2 w-[calc(100vw-1.5rem)] -translate-x-1/2 overflow-hidden rounded-[1.65rem] border border-white/15 bg-[var(--color-brand-deep)] shadow-[0_30px_80px_rgba(3,35,31,.32)] sm:w-[calc(100vw-3rem)]" onMouseEnter={() => setHeroPaused(true)} onMouseLeave={() => setHeroPaused(false)}>
+            <img key={activeHero.image} src={activeHero.image} alt={`Solución Carti de ${activeHero.label}`} className="carti-hero-slide h-[610px] w-full object-cover object-center sm:h-[620px]" />
+            <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(3,34,30,.97)_0%,rgba(3,34,30,.83)_34%,rgba(3,34,30,.24)_67%,rgba(3,34,30,.08)_100%),linear-gradient(0deg,rgba(3,34,30,.55),transparent_45%)]" />
+
+            <div className="absolute inset-x-0 top-0 flex items-center justify-between gap-5 p-5 sm:p-7">
+              <div className="flex items-center gap-2 rounded-full border border-white/15 bg-[var(--color-brand-deep)]/55 px-3 py-2 text-[.61rem] font-bold uppercase tracking-[.13em] text-[var(--color-mint)] backdrop-blur-md">
+                <activeHero.icon size={15} /> {activeHero.label}
+              </div>
+              <div className="flex items-center gap-2" aria-label="Seleccionar solución">
+                {heroSlides.map((slide, index) => <button key={slide.label} type="button" onClick={() => setHeroSlide(index)} className={`h-1 rounded-full transition-all ${index === heroSlide ? "w-11 bg-[var(--color-accent)]" : "w-6 bg-white/40 hover:bg-white/70"}`} aria-label={`Mostrar ${slide.label}`} aria-current={index === heroSlide ? "true" : undefined} />)}
+              </div>
             </div>
-            <h1 className="mt-6 font-display text-[clamp(2.8rem,4.8vw,4.8rem)] font-semibold leading-[.98] tracking-[-.055em]">
-              Tu negocio.
-              <br />
-              Tus facturas.
-              <br />
-              <span className="text-[var(--color-accent)]">
-                Sin complicaciones.
-              </span>
-            </h1>
-            <p className="mt-6 max-w-[540px] text-base leading-7 text-[var(--color-brand-muted)] sm:text-lg">
-              Emite CFDI, controla tus folios y mantén tu operación fiscal en
-              orden desde un solo lugar.
-            </p>
-            <div className="mt-9 flex flex-col gap-3 sm:flex-row">
-              <Link
-                className="btn-primary btn-large justify-center"
-                to="/registro"
-              >
-                Comenzar ahora <ArrowRight size={19} />
-              </Link>
-              <a
-                className="btn-outline btn-large justify-center"
-                href="#soluciones"
-              >
-                Conocer la plataforma
-              </a>
+
+            <div className="absolute bottom-0 left-0 max-w-[680px] p-6 sm:p-9 lg:p-12">
+              <p className="text-[.62rem] font-extrabold uppercase tracking-[.16em] text-[var(--color-accent)]">0{heroSlide + 1} / 0{heroSlides.length}</p>
+              <h2 className="mt-3 font-display text-[clamp(2rem,4vw,3.6rem)] font-semibold leading-[1.02] tracking-[-.045em]">{activeHero.title}</h2>
+              <p className="mt-4 max-w-xl text-sm leading-6 text-white/72 sm:text-base sm:leading-7">{activeHero.text}</p>
+              <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                {activeHero.points.map((point) => <span key={point} className="inline-flex items-center gap-2 rounded-xl border border-white/14 bg-white/8 px-3 py-2 text-[.68rem] text-white/85 backdrop-blur-md"><CheckCircle2 size={14} className="shrink-0 text-[var(--color-mint)]" /> {point}</span>)}
+              </div>
+              <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+                {activeHero.href.startsWith("/") ? <Link to={activeHero.href} className="btn-primary justify-center">Conocer {activeHero.label} <ArrowRight size={17} /></Link> : <a href={activeHero.href} className="btn-primary justify-center">Conocer {activeHero.label} <ArrowRight size={17} /></a>}
+                <Link to="/registro" className="btn-outline justify-center">Comenzar ahora</Link>
+              </div>
             </div>
-            <div className="mt-8 flex flex-wrap gap-x-6 gap-y-3 text-sm text-[var(--color-brand-muted)]">
-              <span className="flex items-center gap-2">
-                <BadgeCheck size={18} className="text-[var(--color-mint)]" />{" "}
-                Compatible con CFDI 4.0
-              </span>
-              <span className="flex items-center gap-2">
-                <ShieldCheck size={18} className="text-[var(--color-mint)]" />{" "}
-                CSD protegido
-              </span>
-            </div>
+
+            <button type="button" onClick={() => moveHero(-1)} className="absolute left-3 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full border border-white/25 bg-[var(--color-brand-deep)]/55 text-white backdrop-blur-md transition hover:bg-[var(--color-success)] sm:left-auto sm:right-[4.5rem] sm:top-auto sm:bottom-7 sm:translate-y-0" aria-label="Solución anterior"><ChevronLeft size={20} /></button>
+            <button type="button" onClick={() => moveHero(1)} className="absolute right-3 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full border border-white/25 bg-[var(--color-brand-deep)]/55 text-white backdrop-blur-md transition hover:bg-[var(--color-success)] sm:top-auto sm:bottom-7 sm:translate-y-0" aria-label="Siguiente solución"><ChevronRight size={20} /></button>
           </div>
-          <InvoiceVisual />
+
+          <div className="grid grid-cols-2 border-b border-white/12 md:grid-cols-4">
+            {heroSlides.map((slide, index) => <button key={slide.label} type="button" onClick={() => setHeroSlide(index)} className={`group flex items-center gap-3 border-white/10 px-3 py-5 text-left transition md:px-5 ${index < heroSlides.length - 1 ? "md:border-r" : ""} ${index === heroSlide ? "text-white" : "text-white/45 hover:text-white/75"}`}><span className={`grid size-9 shrink-0 place-items-center rounded-xl transition ${index === heroSlide ? "bg-[var(--color-accent)] text-[var(--color-brand-deep)]" : "bg-white/8 text-white/55"}`}><slide.icon size={17} /></span><span><small className="block text-[.5rem] font-bold uppercase tracking-[.12em]">0{index + 1}</small><strong className="mt-0.5 block text-[.68rem] font-semibold">{slide.label}</strong></span></button>)}
+          </div>
         </div>
       </section>
       <section id="soluciones" className="section-space bg-white">

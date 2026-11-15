@@ -2,11 +2,12 @@ import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, us
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { ArrowLeft, BadgeCheck, Building2, Check, ChevronDown, Download, ExternalLink, FileCheck2, FileText, GripVertical, Mail, PackagePlus, Plus, Printer, ReceiptText, Search, Sparkles, Trash2, UserRoundPlus, X, ZoomIn, ZoomOut } from "lucide-react";
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { PanelPageHeader } from "../../../shared/components/PanelPageHeader";
 import { getFiscalEntities, type FiscalEntity } from "../../emitters/services/emitterService";
 import { searchSatProducts, type SatProduct } from "../services/satProductService";
+import { getInvoiceSatCatalogs, type SatInvoiceCatalogs } from "../services/satCatalogService";
 import { saveInvoiceDraft } from "../services/draftService";
 
 interface NewInvoicePageProps { onBack: () => void; }
@@ -24,6 +25,8 @@ const initials = (value: string) => value.split(/\s+/).filter(Boolean).slice(0, 
 const itemBase = (item: InvoiceItem) => item.quantity * item.unitPrice;
 const itemDiscount = (item: InvoiceItem) => Math.min(itemBase(item), item.discountType === "percent" ? itemBase(item) * Math.min(item.discount, 100) / 100 : item.discount);
 const itemNet = (item: InvoiceItem) => Math.max(0, itemBase(item) - itemDiscount(item));
+const emptyCatalogs: SatInvoiceCatalogs = { unidades: [], usosCfdi: [], formasPago: [], metodosPago: [] };
+const catalogOptions = (items: { clave: string; descripcion: string }[]) => items.map((item) => [item.clave, `${item.clave} · ${item.descripcion}`]);
 
 export function NewInvoicePage({ onBack }: NewInvoicePageProps) {
   const [issuers, setIssuers] = useState<FiscalEntity[]>([]);
@@ -40,6 +43,7 @@ export function NewInvoicePage({ onBack }: NewInvoicePageProps) {
   const [stamped, setStamped] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [savedDraftGuid, setSavedDraftGuid] = useState("");
+  const [satCatalogs, setSatCatalogs] = useState<SatInvoiceCatalogs>(emptyCatalogs);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -50,6 +54,9 @@ export function NewInvoicePage({ onBack }: NewInvoicePageProps) {
     getFiscalEntities(controller.signal)
       .then((entities) => { setIssuers(entities); setIssuerGuid((current) => current || entities[0]?.guid || ""); })
       .catch((error: unknown) => { if (!(error instanceof Error && error.name === "AbortError")) toast.error(error instanceof Error ? error.message : "No fue posible cargar los emisores."); });
+    getInvoiceSatCatalogs(controller.signal)
+      .then(setSatCatalogs)
+      .catch((error: unknown) => { if (!(error instanceof Error && error.name === "AbortError")) toast.error(error instanceof Error ? error.message : "No fue posible cargar los catálogos del SAT."); });
     return () => controller.abort();
   }, []);
 
@@ -86,7 +93,7 @@ export function NewInvoicePage({ onBack }: NewInvoicePageProps) {
   };
 
   if (stamped && issuer && receiver) return <StampedInvoicePage issuer={issuer} receiver={receiver} totals={totals} onBack={onBack} />;
-  if (reviewing && issuer && receiver) return <InvoiceReviewPage issuer={issuer} receiver={receiver} items={items} totals={totals} onBack={() => setReviewing(false)} onCancel={onBack} onStamp={() => setStamped(true)} />;
+  if (reviewing && issuer && receiver) return <InvoiceReviewPage issuer={issuer} receiver={receiver} items={items} totals={totals} satCatalogs={satCatalogs} onBack={() => setReviewing(false)} onCancel={onBack} onStamp={() => setStamped(true)} />;
 
   return <div className="invoice-editor mx-auto w-full max-w-[88rem] pb-24">
     <PanelPageHeader eyebrow="Operación fiscal" title="Nueva factura" description="Selecciona emisor y receptor, agrega los conceptos y continúa a la revisión fiscal." onBack={onBack} backLabel="Volver a comprobantes" action={<div className="hidden items-center gap-2 rounded-xl border border-[var(--color-border)] bg-white px-3 py-2 text-[.62rem] text-[var(--color-muted)] sm:flex"><span className={`size-1.5 rounded-full ${savedDraftGuid ? "bg-[var(--color-success)]" : "bg-[var(--color-accent)]"}`} /> {savedDraftGuid ? "Borrador guardado" : "Sin guardar"}</div>} />
@@ -115,19 +122,33 @@ export function NewInvoicePage({ onBack }: NewInvoicePageProps) {
     </div>
 
     <footer className="dashboard-action-bar border-t border-[var(--color-border)] bg-white/95 px-5 py-3 backdrop-blur sm:px-7"><div className="mx-auto flex max-w-[88rem] flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div className="flex items-center justify-between gap-4"><button type="button" onClick={onBack} className="inline-flex items-center gap-2 text-[.67rem] font-semibold text-[var(--color-muted)] hover:text-[var(--color-brand)]"><ArrowLeft size={15} /> Cancelar captura</button><span className="hidden items-center gap-2 border-l border-[var(--color-border)] pl-4 text-[.58rem] text-[var(--color-muted)] sm:flex"><span className={`size-1.5 rounded-full ${savedDraftGuid ? "bg-[var(--color-success)]" : "bg-[var(--color-accent)]"}`} /> {savedDraftGuid ? "Guardado en el servidor" : "Cambios sin guardar"}</span></div><div className="flex gap-2"><button type="button" onClick={saveDraft} disabled={savingDraft} className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--color-paper)] px-5 text-[.67rem] font-semibold text-[var(--color-brand)] disabled:opacity-60 sm:flex-none"><FileText size={15} /> {savingDraft ? "Guardando..." : "Guardar borrador"}</button><button type="button" onClick={reviewInvoice} className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--color-accent)] px-6 text-[.67rem] font-bold text-[var(--color-brand-deep)] shadow-[0_8px_20px_rgba(247,183,51,.22)] sm:flex-none"><FileCheck2 size={16} /> Revisar y timbrar</button></div></div></footer>
-    {conceptModalOpen && <ConceptEditorModalV2 initialItem={editingItem} onSave={(item) => { setItems((current) => editingItem ? current.map((existing) => existing.id === item.id ? item : existing) : [...current, item]); setEditingItem(undefined); }} onClose={() => { setConceptModalOpen(false); setEditingItem(undefined); }} />}
+    {conceptModalOpen && <ConceptEditorModalV2 initialItem={editingItem} unitOptions={catalogOptions(satCatalogs.unidades)} onSave={(item) => { setItems((current) => editingItem ? current.map((existing) => existing.id === item.id ? item : existing) : [...current, item]); setEditingItem(undefined); }} onClose={() => { setConceptModalOpen(false); setEditingItem(undefined); }} />}
   </div>;
 }
 
-function ConceptEditorModalV2({ initialItem, onSave, onClose }: { initialItem?: InvoiceItem; onSave: (item: InvoiceItem) => void; onClose: () => void }) {
+function ConceptEditorModalV2({ initialItem, unitOptions, onSave, onClose }: { initialItem?: InvoiceItem; unitOptions: string[][]; onSave: (item: InvoiceItem) => void; onClose: () => void }) {
   const [draft, setDraft] = useState<InvoiceItem>(() => initialItem ? { ...initialItem } : emptyItem());
   const [catalogOpen, setCatalogOpen] = useState(false);
   const update = <K extends keyof InvoiceItem>(field: K, value: InvoiceItem[K]) => setDraft((current) => ({ ...current, [field]: value }));
   const submit = (event: FormEvent) => { event.preventDefault(); if (!draft.description.trim() || draft.quantity <= 0 || draft.unitPrice <= 0) return toast.warning("Completa descripción, cantidad y precio."); onSave(draft); if (initialItem) return onClose(); setDraft(emptyItem()); toast.success("Concepto agregado. Puedes capturar el siguiente."); };
-  return <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--color-brand-deep)]/65 p-4 backdrop-blur-sm"><form onSubmit={submit} className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-[1.5rem] bg-white shadow-2xl"><header className="sticky top-0 z-10 flex justify-between border-b border-[var(--color-border)] bg-white px-6 py-5"><div><p className="section-kicker">{initialItem ? "Editar concepto" : "Nuevo concepto"}</p><h2 className="mt-1 font-display text-xl font-semibold">Producto o servicio</h2></div><button type="button" onClick={onClose}><X size={18} /></button></header><div className="space-y-4 p-6"><div className="grid gap-4 sm:grid-cols-2"><Field label="Clave interna" value={draft.internalCode} onChange={(value) => update("internalCode", value)} autoFocus /><label><span className="field-label">Producto o servicio SAT</span><button type="button" onClick={() => setCatalogOpen(true)} className="flex h-10 w-full items-center gap-2 rounded-xl border border-[var(--color-border)] px-3 text-left"><Search size={15} /><span className="truncate text-[.67rem]">{draft.satCode} · {draft.satName}</span></button></label></div><label><span className="field-label">Descripción</span><textarea value={draft.description} onChange={(event) => update("description", event.target.value)} rows={4} className="w-full resize-y rounded-xl border border-[var(--color-border)] px-3 py-2 text-[.68rem] leading-5 outline-none" /></label><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"><NumberField label="Cantidad" value={draft.quantity} onChange={(value) => update("quantity", value)} /><SelectField label="Unidad de medida" value={draft.unitCode} onChange={(value) => update("unitCode", value)} options={[["E48", "E48 · Unidad de servicio"], ["H87", "H87 · Pieza"], ["ACT", "ACT · Actividad"], ["ANN", "ANN · Año"]]} /><NumberField label="Precio unitario" value={draft.unitPrice} onChange={(value) => update("unitPrice", value)} money /><SelectField label="Tasa IVA" value={String(draft.taxRate)} onChange={(value) => update("taxRate", Number(value))} options={[["16", "16 %"], ["8", "8 %"], ["0", "0 %"]]} /><SelectField label="Objeto de impuesto" value={draft.taxObject} onChange={(value) => update("taxObject", value)} options={[["01", "01 · No objeto"], ["02", "02 · Sí objeto de impuesto"], ["03", "03 · Sí objeto, sin desglose"]]} /><DiscountField type={draft.discountType} value={draft.discount} onTypeChange={(value) => update("discountType", value)} onChange={(value) => update("discount", value)} /></div><div className="rounded-xl bg-[var(--color-paper)] px-4 py-3 text-right"><span className="text-[.56rem] uppercase text-[var(--color-muted)]">Descuento en pesos</span><strong className="ml-3 text-sm text-[#b65349]">-{currency.format(itemDiscount(draft))}</strong><span className="mx-3 text-[var(--color-border)]">|</span><span className="text-[.56rem] uppercase text-[var(--color-muted)]">Base</span><strong className="ml-3 text-sm text-[var(--color-brand)]">{currency.format(itemNet(draft))}</strong></div></div><footer className="sticky bottom-0 flex justify-between border-t border-[var(--color-border)] bg-white px-6 py-4"><button type="button" onClick={onClose} className="text-[.65rem] text-[var(--color-muted)]">Cerrar captura</button><button type="submit" className="inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--color-accent)] px-5 text-[.67rem] font-bold"><Check size={15} /> {initialItem ? "Guardar cambios" : "Agregar concepto"}</button></footer></form>{catalogOpen && <SatProductPicker onClose={() => setCatalogOpen(false)} onSelect={(product) => { update("satCode", product.clave); update("satName", product.descripcion); setCatalogOpen(false); }} />}</div>;
+  return <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--color-brand-deep)]/65 p-4 backdrop-blur-sm"><form onSubmit={submit} className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-[1.5rem] bg-white shadow-2xl"><header className="sticky top-0 z-10 flex justify-between border-b border-[var(--color-border)] bg-white px-6 py-5"><div><p className="section-kicker">{initialItem ? "Editar concepto" : "Nuevo concepto"}</p><h2 className="mt-1 font-display text-xl font-semibold">Producto o servicio</h2></div><button type="button" onClick={onClose}><X size={18} /></button></header><div className="space-y-4 p-6"><div className="grid gap-4 sm:grid-cols-2"><Field label="Clave interna" value={draft.internalCode} onChange={(value) => update("internalCode", value)} autoFocus /><label><span className="field-label">Producto o servicio SAT</span><button type="button" onClick={() => setCatalogOpen(true)} className="flex h-10 w-full items-center gap-2 rounded-xl border border-[var(--color-border)] px-3 text-left"><Search size={15} /><span className="truncate text-[.67rem]">{draft.satCode} · {draft.satName}</span></button></label></div><label><span className="field-label">Descripción</span><textarea value={draft.description} onChange={(event) => update("description", event.target.value)} rows={4} className="w-full resize-y rounded-xl border border-[var(--color-border)] px-3 py-2 text-[.68rem] leading-5 outline-none" /></label><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"><NumberField label="Cantidad" value={draft.quantity} onChange={(value) => update("quantity", value)} clearZeroOnFocus /><SearchableSelectField label="Unidad de medida" value={draft.unitCode} onChange={(value) => update("unitCode", value)} options={unitOptions} /><NumberField label="Precio unitario" value={draft.unitPrice} onChange={(value) => update("unitPrice", value)} money /><SearchableSelectField label="Tasa IVA" value={String(draft.taxRate)} onChange={(value) => update("taxRate", Number(value))} options={[["16", "16 %"], ["8", "8 %"], ["0", "0 %"]]} /><SearchableSelectField label="Objeto de impuesto" value={draft.taxObject} onChange={(value) => update("taxObject", value)} options={[["01", "01 · No objeto"], ["02", "02 · Sí objeto de impuesto"], ["03", "03 · Sí objeto, sin desglose"]]} /><DiscountField type={draft.discountType} value={draft.discount} onTypeChange={(value) => update("discountType", value)} onChange={(value) => update("discount", value)} /></div><div className="rounded-xl bg-[var(--color-paper)] px-4 py-3 text-right"><span className="text-[.56rem] uppercase text-[var(--color-muted)]">Descuento en pesos</span><strong className="ml-3 text-sm text-[#b65349]">-{currency.format(itemDiscount(draft))}</strong><span className="mx-3 text-[var(--color-border)]">|</span><span className="text-[.56rem] uppercase text-[var(--color-muted)]">Base</span><strong className="ml-3 text-sm text-[var(--color-brand)]">{currency.format(itemNet(draft))}</strong></div></div><footer className="sticky bottom-0 flex justify-between border-t border-[var(--color-border)] bg-white px-6 py-4"><button type="button" onClick={onClose} className="text-[.65rem] text-[var(--color-muted)]">Cerrar captura</button><button type="submit" className="inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--color-accent)] px-5 text-[.67rem] font-bold"><Check size={15} /> {initialItem ? "Guardar cambios" : "Agregar concepto"}</button></footer></form>{catalogOpen && <SatProductPicker onClose={() => setCatalogOpen(false)} onSelect={(product) => { update("satCode", product.clave); update("satName", product.descripcion); setCatalogOpen(false); }} />}</div>;
 }
 
-function DiscountField({ type, value, onTypeChange, onChange }: { type: "amount" | "percent"; value: number; onTypeChange: (value: "amount" | "percent") => void; onChange: (value: number) => void }) { return <label><span className="field-label">Descuento</span><div className="flex h-10 overflow-hidden rounded-xl border border-[var(--color-border)] bg-white"><select value={type} onChange={(event) => onTypeChange(event.target.value as "amount" | "percent")} className="w-16 border-0 border-r border-[var(--color-border)] bg-[var(--color-paper)] px-2 text-xs outline-none"><option value="percent">%</option><option value="amount">$</option></select><input type="number" min="0" max={type === "percent" ? 100 : undefined} step=".01" value={value} onChange={(event) => onChange(Number(event.target.value))} className="min-w-0 flex-1 border-0 px-3 text-[.68rem] outline-none" /></div></label>; }
+function DiscountField({ type, value, onTypeChange, onChange }: { type: "amount" | "percent"; value: number; onTypeChange: (value: "amount" | "percent") => void; onChange: (value: number) => void }) {
+  const nextType = type === "percent" ? "amount" : "percent";
+  return <label className="relative block">
+    <span className="field-label">Descuento</span>
+    <div className="flex h-10 rounded-xl border border-[var(--color-border)] bg-white transition focus-within:border-[var(--color-brand)] focus-within:ring-2 focus-within:ring-[var(--color-brand)]/10">
+      <span className="group/toggle relative flex w-14 shrink-0">
+        <button type="button" onClick={() => onTypeChange(nextType)} className="flex w-full items-center justify-center gap-1 rounded-l-[.7rem] border-r border-[var(--color-border)] bg-[var(--color-paper)] text-sm font-bold text-[var(--color-brand)] transition hover:bg-[var(--color-success-soft)]" aria-label={`Cambiar descuento a ${nextType === "percent" ? "porcentaje" : "importe monetario"}`}>
+          <span>{type === "percent" ? "%" : "$"}</span><span className="text-[.55rem] font-normal text-[var(--color-muted)]">↔</span>
+        </button>
+        <span role="tooltip" className="pointer-events-none absolute bottom-[calc(100%+.45rem)] left-0 z-40 w-max max-w-56 rounded-lg bg-[var(--color-brand-deep)] px-3 py-2 text-center text-[.58rem] font-medium leading-4 text-white opacity-0 shadow-lg transition group-hover/toggle:opacity-100 group-focus-within/toggle:opacity-100">Haz clic para usar descuento {nextType === "percent" ? "porcentual" : "monetario"}.</span>
+      </span>
+      <input type="number" min="0" max={type === "percent" ? 100 : undefined} step=".01" value={value} onFocus={(event) => { if (value === 0) event.currentTarget.select(); }} onChange={(event) => onChange(Number(event.target.value))} className="min-w-0 flex-1 border-0 px-3 text-[.68rem] outline-none" />
+    </div>
+  </label>;
+}
 
 void ConceptEditorModal;
 
@@ -187,7 +208,7 @@ function SortableConceptRow({ item, index, onEdit, onDelete }: { item: InvoiceIt
   return <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={`flex items-start gap-3 bg-white px-5 py-4 ${isDragging ? "relative z-10 shadow-xl" : ""}`}><button type="button" className="mt-0.5 grid size-8 shrink-0 touch-none place-items-center rounded-lg bg-[var(--color-paper)] text-[var(--color-muted)]" aria-label={`Ordenar concepto ${index + 1}`} {...attributes} {...listeners}><GripVertical size={16} /></button><span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg bg-[var(--color-success-soft)] text-[.6rem] font-bold text-[var(--color-success)]">{String(index + 1).padStart(2, "0")}</span><button type="button" onClick={onEdit} className="min-w-0 flex-1 text-left"><strong className="block whitespace-normal break-words text-[.7rem] leading-5">{item.description}</strong><p className="mt-1 whitespace-normal break-words text-[.58rem] leading-4 text-[var(--color-muted)]">{item.internalCode && `${item.internalCode} · `}{item.satCode} · {item.satName} · {item.quantity} × {currency.format(item.unitPrice)} · IVA {item.taxRate}%{item.discount > 0 && ` · Desc. ${currency.format(item.discount)}`}</p></button><strong className="pt-1 text-[.7rem] text-[var(--color-brand)]">{currency.format(Math.max(0, item.quantity * item.unitPrice - item.discount) * (1 + item.taxRate / 100))}</strong><button type="button" onClick={onDelete} className="grid size-8 shrink-0 place-items-center rounded-lg text-[#b65349] hover:bg-[#fff0ee]"><Trash2 size={14} /></button></div>;
 }
 
-function InvoiceReviewPage({ issuer, receiver, items, totals, onBack, onCancel, onStamp }: { issuer: FiscalEntity; receiver: Receiver; items: InvoiceItem[]; totals: { gross: number; discounts: number; subtotal: number; taxes: number; total: number }; onBack: () => void; onCancel: () => void; onStamp: () => void }) {
+function InvoiceReviewPage({ issuer, receiver, items, totals, satCatalogs, onBack, onCancel, onStamp }: { issuer: FiscalEntity; receiver: Receiver; items: InvoiceItem[]; totals: { gross: number; discounts: number; subtotal: number; taxes: number; total: number }; satCatalogs: SatInvoiceCatalogs; onBack: () => void; onCancel: () => void; onStamp: () => void }) {
   const [cfdiUse, setCfdiUse] = useState("G03");
   const [paymentMethod, setPaymentMethod] = useState("PUE");
   const [paymentForm, setPaymentForm] = useState("03");
@@ -209,9 +230,9 @@ function InvoiceReviewPage({ issuer, receiver, items, totals, onBack, onCancel, 
         <section className="rounded-2xl border border-[var(--color-border)] bg-white p-5 shadow-[0_8px_24px_rgba(20,59,53,.04)]">
           <p className="section-kicker">Datos fiscales</p>
           <div className="mt-4 space-y-4">
-            <SelectField label="Uso CFDI" value={cfdiUse} onChange={setCfdiUse} options={[["G03", "G03 · Gastos en general"], ["S01", "S01 · Sin efectos fiscales"], ["CP01", "CP01 · Pagos"]]} />
-            <SelectField label="Método de pago" value={paymentMethod} onChange={setPaymentMethod} options={[["PUE", "PUE · Una exhibición"], ["PPD", "PPD · Parcialidades"]]} />
-            <SelectField label="Forma de pago" value={paymentForm} onChange={setPaymentForm} options={[["03", "03 · Transferencia"], ["01", "01 · Efectivo"], ["04", "04 · Tarjeta de crédito"], ["99", "99 · Por definir"]]} />
+            <SearchableSelectField label="Uso CFDI" value={cfdiUse} onChange={setCfdiUse} options={catalogOptions(satCatalogs.usosCfdi)} />
+            <SearchableSelectField label="Método de pago" value={paymentMethod} onChange={setPaymentMethod} options={catalogOptions(satCatalogs.metodosPago)} />
+            <SearchableSelectField label="Forma de pago" value={paymentForm} onChange={setPaymentForm} options={catalogOptions(satCatalogs.formasPago)} />
             <label><span className="field-label">Notas</span><textarea value={notes} onChange={(event) => setNotes(event.target.value)} rows={3} className="w-full resize-y rounded-xl border border-[var(--color-border)] px-3 py-2 text-[.68rem] outline-none" /></label>
           </div>
         </section>
@@ -303,6 +324,34 @@ function ManualReceiverForm({ onCancel, onSave }: { onCancel: () => void; onSave
 }
 
 function Field({ label, value, onChange, autoFocus = false }: { label: string; value: string; onChange: (value: string) => void; autoFocus?: boolean }) { return <label><span className="field-label">{label}</span><input autoFocus={autoFocus} value={value} onChange={(event) => onChange(event.target.value)} className="field-control" /></label>; }
-function NumberField({ label, value, onChange, money = false }: { label: string; value: number; onChange: (value: number) => void; money?: boolean }) { return <label><span className="field-label">{label}</span><div className="flex h-10 items-center rounded-xl border border-[var(--color-border)] bg-white px-3">{money && <span className="mr-1 text-xs text-[var(--color-muted)]">$</span>}<input type="number" min="0" step={money ? ".01" : "1"} value={value} onChange={(event) => onChange(Number(event.target.value))} className="min-w-0 flex-1 border-0 bg-transparent text-[.68rem] outline-none" /></div></label>; }
+function NumberField({ label, value, onChange, money = false, clearZeroOnFocus = false }: { label: string; value: number; onChange: (value: number) => void; money?: boolean; clearZeroOnFocus?: boolean }) { return <label><span className="field-label">{label}</span><div className="flex h-10 items-center rounded-xl border border-[var(--color-border)] bg-white px-3">{money && <span className="mr-1 text-xs text-[var(--color-muted)]">$</span>}<input type="number" min="0" step={money ? ".01" : "1"} value={value} onFocus={(event) => { if (clearZeroOnFocus && value === 0) event.currentTarget.value = ""; }} onChange={(event) => onChange(Number(event.target.value))} className="min-w-0 flex-1 border-0 bg-transparent text-[.68rem] outline-none" /></div></label>; }
 function SelectField({ label, value, onChange, options }: { label: string; value: string; onChange: (value: string) => void; options: string[][] }) { return <label><span className="field-label">{label}</span><select value={value} onChange={(event) => onChange(event.target.value)} className="field-control">{options.map(([optionValue, text]) => <option key={optionValue} value={optionValue}>{text}</option>)}</select></label>; }
+function SearchableSelectField({ label, value, onChange, options }: { label: string; value: string; onChange: (value: string) => void; options: string[][] }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const selectedText = options.find(([optionValue]) => optionValue === value)?.[1] ?? "Selecciona una opción";
+  const filteredOptions = options.filter(([optionValue, text]) => `${optionValue} ${text}`.toLowerCase().includes(query.trim().toLowerCase()));
+  useEffect(() => {
+    const close = (event: MouseEvent) => { if (!containerRef.current?.contains(event.target as Node)) { setOpen(false); setQuery(""); } };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, []);
+  return <div ref={containerRef} className="relative">
+    <span className="field-label">{label}</span>
+    <button type="button" onClick={() => { setOpen((current) => !current); setQuery(""); }} className={`field-control flex w-full items-center justify-between gap-2 text-left text-[.6rem] font-normal ${open ? "border-[var(--color-brand)] ring-2 ring-[var(--color-brand)]/10" : ""}`} aria-expanded={open}>
+      <span className="min-w-0 flex-1 truncate">{selectedText}</span><ChevronDown size={14} className={`shrink-0 transition ${open ? "rotate-180" : ""}`} />
+    </button>
+    {open && <div className="absolute z-30 mt-2 w-full overflow-hidden rounded-xl border border-[var(--color-border)] bg-white shadow-[0_18px_45px_rgba(10,55,49,.16)]">
+      <label className="m-2 flex h-9 items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-paper)]/45 px-3 focus-within:border-[var(--color-brand)]">
+        <Search size={14} className="shrink-0 text-[var(--color-muted)]" />
+        <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") { setOpen(false); setQuery(""); } }} placeholder="Buscar por clave o descripción..." className="min-w-0 flex-1 border-0 bg-transparent text-[.59rem] outline-none" />
+      </label>
+      <div className="max-h-48 overflow-y-auto p-1.5 pt-0">
+        {filteredOptions.map(([optionValue, text]) => <button key={optionValue} type="button" onClick={() => { onChange(optionValue); setOpen(false); setQuery(""); }} className={`flex min-h-7 w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[.52rem] font-normal leading-3.5 tracking-[-.005em] transition ${optionValue === value ? "bg-[var(--color-success-soft)] font-medium text-[var(--color-brand)]" : "text-[var(--color-ink)]/80 hover:bg-[var(--color-paper)]"}`}><span>{text}</span>{optionValue === value && <Check size={11} className="shrink-0 text-[var(--color-success)]" />}</button>)}
+        {filteredOptions.length === 0 && <p className="px-3 py-5 text-center text-[.61rem] text-[var(--color-muted)]">No encontramos coincidencias.</p>}
+      </div>
+    </div>}
+  </div>;
+}
 function SummaryRow({ label, value }: { label: string; value: string }) { return <div className="flex items-center justify-between gap-4"><span className="text-white/60">{label}</span><strong className="font-medium">{value}</strong></div>; }
