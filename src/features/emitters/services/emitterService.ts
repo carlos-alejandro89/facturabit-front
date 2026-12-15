@@ -28,6 +28,8 @@ export interface FiscalEntity {
   telefonoComercial?: string | null;
   telefonoComercial2?: string | null;
   correoComercial?: string | null;
+  plantillaPdf: "clasica" | "carti-verde";
+  logoBase64?: string | null;
 }
 
 export interface UpsertFiscalEntity {
@@ -93,5 +95,12 @@ export function upsertFiscalEntity(payload: UpsertFiscalEntity) {
   return authorizedRequest<FiscalEntity>("/api/entidades-fiscales/emisores", {
     method: "PUT",
     body: JSON.stringify(payload),
+  });
+}
+
+export function updateFiscalEntityVisualIdentity(guid: string, plantillaPdf: "clasica" | "carti-verde", logoBase64?: string | null) {
+  return authorizedRequest<FiscalEntity>(`/api/entidades-fiscales/${encodeURIComponent(guid)}/identidad-visual`, {
+    method: "PUT",
+    body: JSON.stringify({ plantillaPdf, logoBase64: logoBase64 || null }),
   });
 }

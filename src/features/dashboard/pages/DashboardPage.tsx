@@ -15,7 +15,7 @@ import {
   Search,
   Users,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import useSound from "use-sound";
 import officialIsotype from "../../../assets/brand/cart-app-icon.png";
@@ -33,6 +33,7 @@ import {
   PaymentCardForm,
   type SavedPaymentCard,
 } from "../components/PaymentCardForm";
+import { getDashboardSummary, type DashboardSummary } from "../services/dashboardService";
 
 interface DashboardLocationState {
   registration?: {
@@ -52,27 +53,10 @@ interface DashboardLocationState {
   };
 }
 
-const stats = [
-  {
-    label: "CFDI emitidos",
-    value: "1,284",
-    detail: "+12.5% este mes",
-    icon: ReceiptText,
-  },
-  {
-    label: "Timbres disponibles",
-    value: "846",
-    detail: "Plan prepago",
-    icon: CircleDollarSign,
-  },
-  {
-    label: "Entidades fiscales",
-    value: "3",
-    detail: "Todas activas",
-    icon: Users,
-  },
-];
 const logoutSound = createLogoutSoundDataUri();
+const numberFormatter = new Intl.NumberFormat("es-MX");
+const currencyFormatter = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
+const dateFormatter = new Intl.DateTimeFormat("es-MX", { day: "2-digit", month: "short", year: "numeric" });
 
 export function DashboardPage() {
   const location = useLocation();
@@ -92,7 +76,10 @@ export function DashboardPage() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeView, setActiveView] = useState<"summary" | "documents" | "emitters" | "integrations" | "invoice">("summary");
-  const isSummaryLoading = useInitialLoading();
+  const isInitialLoading = useInitialLoading();
+  const [dashboardSummary, setDashboardSummary] = useState<DashboardSummary>();
+  const [dashboardError, setDashboardError] = useState<string>();
+  const [dashboardLoading, setDashboardLoading] = useState(true);
   const firstName = session?.fullName.trim().split(/\s+/)[0] || registration?.fullName.trim().split(/\s+/)[0] || "Usuario";
   const initials = session?.fullName
     .trim()
@@ -101,6 +88,31 @@ export function DashboardPage() {
     .map((part) => part[0])
     .join("")
     .toUpperCase() || "FB";
+
+  useEffect(() => {
+    if (activeView !== "summary") return;
+    const controller = new AbortController();
+    setDashboardLoading(true);
+    getDashboardSummary(controller.signal)
+      .then((summary) => {
+        setDashboardSummary(summary);
+        setDashboardError(undefined);
+      })
+      .catch((error: unknown) => {
+        if (error instanceof Error && error.name === "AbortError") return;
+        setDashboardError(error instanceof Error ? error.message : "No fue posible cargar el resumen.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setDashboardLoading(false);
+      });
+    return () => controller.abort();
+  }, [activeView]);
+
+  const stats = [
+    { label: "CFDI emitidos", value: numberFormatter.format(dashboardSummary?.cfdiEmitidos ?? 0), detail: "En la red comercial", icon: ReceiptText },
+    { label: "Timbres disponibles", value: numberFormatter.format(dashboardSummary?.timbresDisponibles ?? 0), detail: "Suma de todos los emisores", icon: CircleDollarSign },
+    { label: "Entidades fiscales", value: numberFormatter.format(dashboardSummary?.entidadesFiscales ?? 0), detail: "Registradas en la cuenta", icon: Users },
+  ];
 
   const logout = () => {
     clearSession();
@@ -214,9 +226,14 @@ export function DashboardPage() {
           ) : activeView === "integrations" ? (
             <ApiIntegrationsPage />
           ) : (
-          isSummaryLoading ? (
+          isInitialLoading || dashboardLoading ? (
             <DashboardSummarySkeleton />
           ) : <>
+          {dashboardError && (
+            <div className="mb-6 rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-700">
+              {dashboardError}
+            </div>
+          )}
           {planActivated && (
             <div className="mb-6 flex items-center gap-3 rounded-2xl border border-[var(--color-mint)]/40 bg-[var(--color-success-soft)] px-5 py-4 text-sm text-[var(--color-brand)]">
               <CheckCircle2 size={19} className="text-[var(--color-success)]" />
@@ -285,7 +302,7 @@ export function DashboardPage() {
                   <h3>Comprobantes recientes</h3>
                   <p>Últimos movimientos de facturación</p>
                 </div>
-                <button>
+                <button type="button" onClick={() => setActiveView("documents")}>
                   Ver todos <ChevronRight size={16} />
                 </button>
               </div>
@@ -301,39 +318,18 @@ export function DashboardPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    <tr>
-                      <td>
-                        <b>A-1048</b>
-                      </td>
-                      <td>Comercial del Centro</td>
-                      <td>22 ago 2026</td>
-                      <td>$18,560.00</td>
-                      <td>
-                        <span className="badge-success">Vigente</span>
-                      </td>
-                    </tr>
-                    <tr>
-                      <td>
-                        <b>A-1047</b>
-                      </td>
-                      <td>Servicios Delta</td>
-                      <td>21 ago 2026</td>
-                      <td>$7,420.50</td>
-                      <td>
-                        <span className="badge-success">Vigente</span>
-                      </td>
-                    </tr>
-                    <tr>
-                      <td>
-                        <b>A-1046</b>
-                      </td>
-                      <td>Grupo Horizonte</td>
-                      <td>20 ago 2026</td>
-                      <td>$32,190.00</td>
-                      <td>
-                        <span className="badge-muted">Cancelado</span>
-                      </td>
-                    </tr>
+                    {dashboardSummary?.comprobantesRecientes.map((document) => (
+                      <tr key={document.guid}>
+                        <td><b>{[document.serie, document.folio].filter(Boolean).join("-") || "Sin folio"}</b></td>
+                        <td>{document.receptorNombre}</td>
+                        <td>{dateFormatter.format(new Date(document.fecha))}</td>
+                        <td>{currencyFormatter.format(document.total)}</td>
+                        <td><span className={document.estatus.toUpperCase() === "VIGENTE" ? "badge-success" : "badge-muted"}>{document.estatus}</span></td>
+                      </tr>
+                    ))}
+                    {!dashboardSummary?.comprobantesRecientes.length && (
+                      <tr><td colSpan={5} className="py-8 text-center text-[var(--color-muted)]">Aún no hay comprobantes emitidos.</td></tr>
+                    )}
                   </tbody>
                 </table>
               </div>

@@ -17,6 +17,8 @@ export interface EmitterSummary {
   neighborhood?: string;
   city?: string;
   state?: string;
+  pdfTemplate: "clasica" | "carti-verde";
+  logoBase64?: string;
 }
 
 interface EmitterCardProps {

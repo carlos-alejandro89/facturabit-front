@@ -27,6 +27,8 @@ function mapEntity(entity: FiscalEntity): EmitterSummary {
     neighborhood: entity.colonia ?? "",
     city: entity.ciudad ?? "",
     state: entity.estado ?? "",
+    pdfTemplate: entity.plantillaPdf || "carti-verde",
+    logoBase64: entity.logoBase64 ?? undefined,
   };
 }
 

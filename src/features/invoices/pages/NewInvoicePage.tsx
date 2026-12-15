@@ -6,25 +6,23 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import { toast } from "sonner";
 import { PanelPageHeader } from "../../../shared/components/PanelPageHeader";
 import { getFiscalEntities, type FiscalEntity } from "../../emitters/services/emitterService";
+import { getSatRegimenesFiscales, type SatRegimenFiscal } from "../../emitters/services/satRegimenFiscalService";
 import { searchSatProducts, type SatProduct } from "../services/satProductService";
 import { getInvoiceSatCatalogs, type SatInvoiceCatalogs } from "../services/satCatalogService";
 import { saveInvoiceDraft } from "../services/draftService";
+import { createReceiver, searchReceivers, type Receiver } from "../services/receiverService";
+import { downloadStampedPdf, downloadStampedXml, pdfDataUrl, stampInvoice, type StampInvoicePayload, type StampInvoiceResult } from "../services/invoiceStampService";
 
 interface NewInvoicePageProps { onBack: () => void; }
-interface Receiver { id: string; name: string; rfc: string; regime: string; postalCode: string; email: string; }
 interface InvoiceItem { id: string; internalCode: string; description: string; satCode: string; satName: string; unitCode: string; quantity: number; unitPrice: number; taxRate: number; taxObject: string; discount: number; discountType: "amount" | "percent"; }
-
-const receivers: Receiver[] = [
-  { id: "1", name: "Comercial del Centro SA de CV", rfc: "CCE1802137L2", regime: "601 · General de Ley Personas Morales", postalCode: "64000", email: "facturacion@comercialcentro.mx" },
-  { id: "2", name: "Servicios Delta SA de CV", rfc: "SDE210811M93", regime: "601 · General de Ley Personas Morales", postalCode: "66220", email: "administracion@serviciosdelta.mx" },
-  { id: "3", name: "Público en general", rfc: "XAXX010101000", regime: "616 · Sin obligaciones fiscales", postalCode: "64000", email: "" },
-];
 const emptyItem = (): InvoiceItem => ({ id: crypto.randomUUID(), internalCode: "", description: "", satCode: "01010101", satName: "NO EXISTE EN EL CATÁLOGO", unitCode: "E48", quantity: 1, unitPrice: 0, taxRate: 16, taxObject: "02", discount: 0, discountType: "percent" });
 const currency = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
 const initials = (value: string) => value.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
 const itemBase = (item: InvoiceItem) => item.quantity * item.unitPrice;
 const itemDiscount = (item: InvoiceItem) => Math.min(itemBase(item), item.discountType === "percent" ? itemBase(item) * Math.min(item.discount, 100) / 100 : item.discount);
 const itemNet = (item: InvoiceItem) => Math.max(0, itemBase(item) - itemDiscount(item));
+const itemTax = (item: InvoiceItem) => item.taxObject === "02" ? itemNet(item) * item.taxRate / 100 : 0;
+const roundMoney = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
 const emptyCatalogs: SatInvoiceCatalogs = { unidades: [], usosCfdi: [], formasPago: [], metodosPago: [] };
 const catalogOptions = (items: { clave: string; descripcion: string }[]) => items.map((item) => [item.clave, `${item.clave} · ${item.descripcion}`]);
 
@@ -35,12 +33,15 @@ export function NewInvoicePage({ onBack }: NewInvoicePageProps) {
   const [receiver, setReceiver] = useState<Receiver>();
   const [receiverQuery, setReceiverQuery] = useState("");
   const [receiverOpen, setReceiverOpen] = useState(false);
+  const [receiverResults, setReceiverResults] = useState<Receiver[]>([]);
+  const [receiversLoading, setReceiversLoading] = useState(false);
   const [manualReceiver, setManualReceiver] = useState(false);
   const [conceptModalOpen, setConceptModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<InvoiceItem>();
   const [items, setItems] = useState<InvoiceItem[]>([]);
   const [reviewing, setReviewing] = useState(false);
-  const [stamped, setStamped] = useState(false);
+  const [stampResult, setStampResult] = useState<StampInvoiceResult>();
+  const [folioInterno] = useState(() => `WEB-${Date.now().toString(36).toUpperCase()}`);
   const [savingDraft, setSavingDraft] = useState(false);
   const [savedDraftGuid, setSavedDraftGuid] = useState("");
   const [satCatalogs, setSatCatalogs] = useState<SatInvoiceCatalogs>(emptyCatalogs);
@@ -60,13 +61,27 @@ export function NewInvoicePage({ onBack }: NewInvoicePageProps) {
     return () => controller.abort();
   }, []);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => {
+      setReceiversLoading(true);
+      searchReceivers(receiverQuery, controller.signal)
+        .then(setReceiverResults)
+        .catch((error: unknown) => {
+          if (!(error instanceof Error && error.name === "AbortError"))
+            toast.error(error instanceof Error ? error.message : "No fue posible cargar los clientes.");
+        })
+        .finally(() => { if (!controller.signal.aborted) setReceiversLoading(false); });
+    }, 250);
+    return () => { window.clearTimeout(timeout); controller.abort(); };
+  }, [receiverQuery]);
+
   const issuer = issuers.find((entity) => entity.guid === issuerGuid);
-  const filteredReceivers = receivers.filter((item) => `${item.name} ${item.rfc} ${item.email}`.toLowerCase().includes(receiverQuery.toLowerCase()));
   const totals = useMemo(() => {
     const gross = items.reduce((sum, item) => sum + itemBase(item), 0);
     const discounts = items.reduce((sum, item) => sum + itemDiscount(item), 0);
     const subtotal = gross - discounts;
-    const taxes = items.reduce((sum, item) => sum + itemNet(item) * item.taxRate / 100, 0);
+    const taxes = items.reduce((sum, item) => sum + itemTax(item), 0);
     return { gross, discounts, subtotal, taxes, total: subtotal + taxes };
   }, [items]);
   const selectReceiver = (selected: Receiver) => { setReceiver(selected); setReceiverQuery(""); setReceiverOpen(false); setManualReceiver(false); };
@@ -92,8 +107,8 @@ export function NewInvoicePage({ onBack }: NewInvoicePageProps) {
     finally { setSavingDraft(false); }
   };
 
-  if (stamped && issuer && receiver) return <StampedInvoicePage issuer={issuer} receiver={receiver} totals={totals} onBack={onBack} />;
-  if (reviewing && issuer && receiver) return <InvoiceReviewPage issuer={issuer} receiver={receiver} items={items} totals={totals} satCatalogs={satCatalogs} onBack={() => setReviewing(false)} onCancel={onBack} onStamp={() => setStamped(true)} />;
+  if (stampResult && issuer && receiver) return <StampedInvoicePage issuer={issuer} receiver={receiver} totals={totals} folioInterno={folioInterno} result={stampResult} onBack={onBack} />;
+  if (reviewing && issuer && receiver) return <InvoiceReviewPage issuer={issuer} receiver={receiver} items={items} totals={totals} satCatalogs={satCatalogs} folioInterno={folioInterno} onBack={() => setReviewing(false)} onCancel={onBack} onStamped={setStampResult} />;
 
   return <div className="invoice-editor mx-auto w-full max-w-[88rem] pb-24">
     <PanelPageHeader eyebrow="Operación fiscal" title="Nueva factura" description="Selecciona emisor y receptor, agrega los conceptos y continúa a la revisión fiscal." onBack={onBack} backLabel="Volver a comprobantes" action={<div className="hidden items-center gap-2 rounded-xl border border-[var(--color-border)] bg-white px-3 py-2 text-[.62rem] text-[var(--color-muted)] sm:flex"><span className={`size-1.5 rounded-full ${savedDraftGuid ? "bg-[var(--color-success)]" : "bg-[var(--color-accent)]"}`} /> {savedDraftGuid ? "Borrador guardado" : "Sin guardar"}</div>} />
@@ -107,16 +122,16 @@ export function NewInvoicePage({ onBack }: NewInvoicePageProps) {
         </div>
         <div className="relative rounded-2xl border border-[var(--color-border)] bg-[var(--color-paper)]/45 p-4">
           {receiver ? <div className="flex items-center gap-3"><Avatar value={receiver.name} /><div className="min-w-0 flex-1"><div className="flex items-center gap-2"><p className="section-kicker">Receptor</p><BadgeCheck size={13} className="text-[var(--color-success)]" /></div><strong className="mt-1 block truncate text-sm">{receiver.name}</strong><p className="mt-1 truncate text-[.61rem] text-[var(--color-muted)]">RFC {receiver.rfc} · C.P. {receiver.postalCode}</p></div><button type="button" onClick={() => setReceiver(undefined)} className="selector-button">Cambiar</button></div> : <><p className="section-kicker">Receptor</p><div className="mt-2 flex gap-2"><label className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl border border-[var(--color-border)] bg-white px-3 focus-within:border-[var(--color-brand)]"><Search size={14} className="text-[var(--color-muted)]" /><input value={receiverQuery} onFocus={() => setReceiverOpen(true)} onChange={(event) => { setReceiverQuery(event.target.value); setReceiverOpen(true); }} className="min-w-0 flex-1 border-0 bg-transparent text-[.67rem] outline-none" placeholder="Nombre, RFC o correo..." /></label><button type="button" onClick={() => { setManualReceiver(true); setReceiverOpen(false); }} className="grid size-10 shrink-0 place-items-center rounded-xl bg-[var(--color-brand)] text-white" title="Capturar cliente"><UserRoundPlus size={16} /></button></div></>}
-          {!receiver && receiverOpen && <div className="picker-menu"><div className="flex items-center justify-between px-3 py-2"><span className="text-[.55rem] font-semibold uppercase tracking-[.1em] text-[var(--color-muted)]">{filteredReceivers.length} clientes</span><button type="button" onClick={() => setReceiverOpen(false)}><X size={14} /></button></div>{filteredReceivers.map((item) => <button key={item.id} type="button" onClick={() => selectReceiver(item)} className="picker-option hover:bg-[var(--color-paper)]"><Avatar value={item.name} small /><span className="min-w-0 flex-1"><strong className="block truncate text-[.68rem]">{item.name}</strong><small className="mt-0.5 block truncate text-[.58rem] text-[var(--color-muted)]">RFC {item.rfc}</small></span><span className="text-[.58rem] font-semibold text-[var(--color-success)]">Usar</span></button>)}</div>}
+          {!receiver && receiverOpen && <div className="picker-menu"><div className="flex items-center justify-between px-3 py-2"><span className="text-[.55rem] font-semibold uppercase tracking-[.1em] text-[var(--color-muted)]">{receiversLoading ? "Buscando clientes…" : `${receiverResults.length} clientes`}</span><button type="button" onClick={() => setReceiverOpen(false)}><X size={14} /></button></div>{!receiversLoading && receiverResults.length === 0 && <p className="px-4 py-6 text-center text-[.63rem] text-[var(--color-muted)]">No encontramos clientes en la cartera de tu red comercial.</p>}{receiverResults.map((item) => <button key={item.id} type="button" onClick={() => selectReceiver(item)} className="picker-option hover:bg-[var(--color-paper)]"><Avatar value={item.name} small /><span className="min-w-0 flex-1"><strong className="block truncate text-[.68rem]">{item.name}</strong><small className="mt-0.5 block truncate text-[.58rem] text-[var(--color-muted)]">RFC {item.rfc}</small></span><span className="text-[.58rem] font-semibold text-[var(--color-success)]">Usar</span></button>)}</div>}
         </div>
       </div>
     </section>
-    {manualReceiver && <div className="mt-4"><ManualReceiverForm onCancel={() => setManualReceiver(false)} onSave={selectReceiver} /></div>}
+    {manualReceiver && <div className="mt-4"><ManualReceiverForm onCancel={() => setManualReceiver(false)} onSave={(created) => { setReceiverResults((current) => [created, ...current.filter((item) => item.id !== created.id)]); selectReceiver(created); }} /></div>}
 
     <div className="mt-5 grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_21rem]">
       <section className="rounded-2xl border border-[var(--color-border)] bg-white shadow-[0_6px_22px_rgba(20,59,53,.035)]">
         <header className="flex flex-col gap-3 border-b border-[var(--color-border)] px-5 py-4 sm:flex-row sm:items-center sm:justify-between"><div><p className="section-kicker">02 · Conceptos</p><h3 className="mt-1 font-display text-lg font-semibold tracking-[-.025em]">Productos y servicios</h3><p className="mt-1 text-[.63rem] text-[var(--color-muted)]">Arrastra los conceptos para definir el orden en que aparecerán en la factura.</p></div><button type="button" onClick={() => setConceptModalOpen(true)} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[var(--color-accent)] px-4 text-[.68rem] font-bold text-[var(--color-brand-deep)] shadow-[0_7px_18px_rgba(247,183,51,.2)] transition hover:-translate-y-0.5"><PackagePlus size={16} /> Agregar concepto</button></header>
-          {items.length === 0 ? <button type="button" onClick={() => setConceptModalOpen(true)} className="m-5 flex w-[calc(100%-2.5rem)] flex-col items-center rounded-2xl border border-dashed border-[var(--color-brand)]/25 bg-[var(--color-paper)]/35 px-6 py-10 text-center"><span className="grid size-12 place-items-center rounded-2xl bg-[var(--color-success-soft)] text-[var(--color-success)]"><Plus size={20} /></span><strong className="mt-3 text-sm">Agrega el primer producto o servicio</strong><span className="mt-1 text-[.63rem] text-[var(--color-muted)]">Cada alta limpiará el formulario para continuar capturando.</span></button> : <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}><SortableContext items={items.map((item) => item.id)} strategy={verticalListSortingStrategy}><div className="divide-y divide-[var(--color-border)]">{items.map((item, index) => <ConceptRowHierarchy key={item.id} item={item} index={index} onEdit={() => { setEditingItem(item); setConceptModalOpen(true); }} onDelete={() => setItems((current) => current.filter((currentItem) => currentItem.id !== item.id))} />)}</div></SortableContext></DndContext>}
+        {items.length === 0 ? <button type="button" onClick={() => setConceptModalOpen(true)} className="m-5 flex w-[calc(100%-2.5rem)] flex-col items-center rounded-2xl border border-dashed border-[var(--color-brand)]/25 bg-[var(--color-paper)]/35 px-6 py-10 text-center"><span className="grid size-12 place-items-center rounded-2xl bg-[var(--color-success-soft)] text-[var(--color-success)]"><Plus size={20} /></span><strong className="mt-3 text-sm">Agrega el primer producto o servicio</strong><span className="mt-1 text-[.63rem] text-[var(--color-muted)]">Cada alta limpiará el formulario para continuar capturando.</span></button> : <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}><SortableContext items={items.map((item) => item.id)} strategy={verticalListSortingStrategy}><div className="divide-y divide-[var(--color-border)]">{items.map((item, index) => <ConceptRowHierarchy key={item.id} item={item} index={index} onEdit={() => { setEditingItem(item); setConceptModalOpen(true); }} onDelete={() => setItems((current) => current.filter((currentItem) => currentItem.id !== item.id))} />)}</div></SortableContext></DndContext>}
       </section>
       <InvoiceSummary itemsCount={items.length} totals={totals} />
     </div>
@@ -183,7 +198,7 @@ function ConceptRowHierarchy({ item, index, onEdit, onDelete }: { item: InvoiceI
     ["IVA", `${item.taxRate}%`],
     ["Descuento", itemDiscount(item) > 0 ? `${item.discountType === "percent" ? `${item.discount}% · ` : ""}${currency.format(itemDiscount(item))}` : currency.format(0)],
   ];
-  return <article ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={`relative bg-white px-5 py-4 transition ${isDragging ? "z-10 rounded-xl shadow-xl" : ""}`}><div className="flex items-start gap-3"><button type="button" className="mt-1 grid size-9 shrink-0 touch-none place-items-center rounded-xl bg-[var(--color-paper)] text-[var(--color-muted)] hover:text-[var(--color-brand)]" aria-label={`Ordenar concepto ${index + 1}`} {...attributes} {...listeners}><GripVertical size={17} /></button><span className="mt-1 grid size-8 shrink-0 place-items-center rounded-xl bg-[var(--color-success-soft)] text-[.65rem] font-bold text-[var(--color-success)]">{String(index + 1).padStart(2, "0")}</span><button type="button" onClick={onEdit} className="min-w-0 flex-1 text-left"><div className="flex flex-wrap items-center gap-2"><span className="rounded-md bg-[var(--color-paper)] px-2 py-1 text-[.59rem] font-semibold text-[var(--color-brand)]">INTERNA · {item.internalCode || "SIN CLAVE"}</span><span className="rounded-md bg-[var(--color-success-soft)] px-2 py-1 text-[.59rem] font-semibold text-[var(--color-success)]">SAT · {item.satCode}</span></div><strong className="mt-2 block whitespace-normal break-words text-[.8rem] leading-5 text-[var(--color-ink)]">{item.description}</strong><p className="mt-1 whitespace-normal break-words text-[.65rem] leading-5 text-[var(--color-muted)]">{item.satCode} · {item.satName}</p><div className="mt-3 flex flex-wrap gap-x-7 gap-y-2 border-t border-[var(--color-border)]/70 pt-3">{details.map(([label, value]) => <span key={label}><small className="mr-2 text-[.54rem] font-semibold uppercase tracking-[.06em] text-[var(--color-muted)]">{label}</small><b className={`text-[.68rem] font-semibold ${label === "Descuento" && itemDiscount(item) > 0 ? "text-[#b65349]" : "text-[var(--color-brand)]"}`}>{value}</b></span>)}</div></button><div className="shrink-0 text-right"><small className="block text-[.54rem] font-semibold uppercase tracking-[.07em] text-[var(--color-muted)]">Total</small><strong className="mt-1 block text-sm font-bold text-[var(--color-brand)]">{currency.format(itemNet(item) * (1 + item.taxRate / 100))}</strong><button type="button" onClick={onDelete} className="ml-auto mt-3 grid size-8 place-items-center rounded-lg text-[#b65349] hover:bg-[#fff0ee]" aria-label={`Eliminar concepto ${index + 1}`}><Trash2 size={15} /></button></div></div></article>;
+  return <article ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={`relative bg-white px-5 py-4 transition ${isDragging ? "z-10 rounded-xl shadow-xl" : ""}`}><div className="flex items-start gap-3"><button type="button" className="mt-1 grid size-9 shrink-0 touch-none place-items-center rounded-xl bg-[var(--color-paper)] text-[var(--color-muted)] hover:text-[var(--color-brand)]" aria-label={`Ordenar concepto ${index + 1}`} {...attributes} {...listeners}><GripVertical size={17} /></button><span className="mt-1 grid size-8 shrink-0 place-items-center rounded-xl bg-[var(--color-success-soft)] text-[.65rem] font-bold text-[var(--color-success)]">{String(index + 1).padStart(2, "0")}</span><button type="button" onClick={onEdit} className="min-w-0 flex-1 text-left"><div className="flex flex-wrap items-center gap-2"><span className="rounded-md bg-[var(--color-paper)] px-2 py-1 text-[.59rem] font-semibold text-[var(--color-brand)]">INTERNA · {item.internalCode || "SIN CLAVE"}</span><span className="rounded-md bg-[var(--color-success-soft)] px-2 py-1 text-[.59rem] font-semibold text-[var(--color-success)]">SAT · {item.satCode}</span></div><strong className="mt-2 block whitespace-normal break-words text-[.8rem] leading-5 text-[var(--color-ink)]">{item.description}</strong><p className="mt-1 whitespace-normal break-words text-[.65rem] leading-5 text-[var(--color-muted)]">{item.satCode} · {item.satName}</p><div className="mt-3 flex flex-wrap gap-x-7 gap-y-2 border-t border-[var(--color-border)]/70 pt-3">{details.map(([label, value]) => <span key={label}><small className="mr-2 text-[.54rem] font-semibold uppercase tracking-[.06em] text-[var(--color-muted)]">{label}</small><b className={`text-[.68rem] font-semibold ${label === "Descuento" && itemDiscount(item) > 0 ? "text-[#b65349]" : "text-[var(--color-brand)]"}`}>{value}</b></span>)}</div></button><div className="shrink-0 text-right"><small className="block text-[.54rem] font-semibold uppercase tracking-[.07em] text-[var(--color-muted)]">Total</small><strong className="mt-1 block text-sm font-bold text-[var(--color-brand)]">{currency.format(itemNet(item) + itemTax(item))}</strong><button type="button" onClick={onDelete} className="ml-auto mt-3 grid size-8 place-items-center rounded-lg text-[#b65349] hover:bg-[#fff0ee]" aria-label={`Eliminar concepto ${index + 1}`}><Trash2 size={15} /></button></div></div></article>;
 }
 
 void ReadableConceptRow;
@@ -198,7 +213,7 @@ function ReadableConceptRow({ item, index, onEdit, onDelete }: { item: InvoiceIt
     ["IVA", `${item.taxRate}%`],
     ["Descuento", itemDiscount(item) > 0 ? `${item.discountType === "percent" ? `${item.discount}% · ` : ""}${currency.format(itemDiscount(item))}` : currency.format(0)],
   ];
-  return <article ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={`relative bg-white px-5 py-4 transition ${isDragging ? "z-10 rounded-xl shadow-xl" : ""}`}><div className="flex items-start gap-3"><button type="button" className="mt-1 grid size-9 shrink-0 touch-none place-items-center rounded-xl bg-[var(--color-paper)] text-[var(--color-muted)] hover:text-[var(--color-brand)]" aria-label={`Ordenar concepto ${index + 1}`} {...attributes} {...listeners}><GripVertical size={17} /></button><span className="mt-1 grid size-8 shrink-0 place-items-center rounded-xl bg-[var(--color-success-soft)] text-[.65rem] font-bold text-[var(--color-success)]">{String(index + 1).padStart(2, "0")}</span><button type="button" onClick={onEdit} className="min-w-0 flex-1 text-left"><strong className="block whitespace-normal break-words text-[.78rem] leading-5 text-[var(--color-ink)]">{item.description}</strong><p className="mt-1 whitespace-normal break-words text-[.64rem] leading-5 text-[var(--color-muted)]">{item.satName}</p><div className="mt-3 grid gap-x-5 gap-y-2 sm:grid-cols-3 xl:grid-cols-6">{facts.map(([label, value]) => <span key={label} className="min-w-0"><small className="block text-[.54rem] font-semibold uppercase tracking-[.07em] text-[var(--color-muted)]">{label}</small><b className={`mt-0.5 block break-words text-[.68rem] font-semibold ${label === "Descuento" && itemDiscount(item) > 0 ? "text-[#b65349]" : "text-[var(--color-brand)]"}`}>{value}</b></span>)}</div></button><div className="shrink-0 text-right"><small className="block text-[.54rem] font-semibold uppercase tracking-[.07em] text-[var(--color-muted)]">Total</small><strong className="mt-1 block text-sm font-bold text-[var(--color-brand)]">{currency.format(itemNet(item) * (1 + item.taxRate / 100))}</strong><button type="button" onClick={onDelete} className="ml-auto mt-3 grid size-8 place-items-center rounded-lg text-[#b65349] hover:bg-[#fff0ee]" aria-label={`Eliminar concepto ${index + 1}`}><Trash2 size={15} /></button></div></div></article>;
+  return <article ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={`relative bg-white px-5 py-4 transition ${isDragging ? "z-10 rounded-xl shadow-xl" : ""}`}><div className="flex items-start gap-3"><button type="button" className="mt-1 grid size-9 shrink-0 touch-none place-items-center rounded-xl bg-[var(--color-paper)] text-[var(--color-muted)] hover:text-[var(--color-brand)]" aria-label={`Ordenar concepto ${index + 1}`} {...attributes} {...listeners}><GripVertical size={17} /></button><span className="mt-1 grid size-8 shrink-0 place-items-center rounded-xl bg-[var(--color-success-soft)] text-[.65rem] font-bold text-[var(--color-success)]">{String(index + 1).padStart(2, "0")}</span><button type="button" onClick={onEdit} className="min-w-0 flex-1 text-left"><strong className="block whitespace-normal break-words text-[.78rem] leading-5 text-[var(--color-ink)]">{item.description}</strong><p className="mt-1 whitespace-normal break-words text-[.64rem] leading-5 text-[var(--color-muted)]">{item.satName}</p><div className="mt-3 grid gap-x-5 gap-y-2 sm:grid-cols-3 xl:grid-cols-6">{facts.map(([label, value]) => <span key={label} className="min-w-0"><small className="block text-[.54rem] font-semibold uppercase tracking-[.07em] text-[var(--color-muted)]">{label}</small><b className={`mt-0.5 block break-words text-[.68rem] font-semibold ${label === "Descuento" && itemDiscount(item) > 0 ? "text-[#b65349]" : "text-[var(--color-brand)]"}`}>{value}</b></span>)}</div></button><div className="shrink-0 text-right"><small className="block text-[.54rem] font-semibold uppercase tracking-[.07em] text-[var(--color-muted)]">Total</small><strong className="mt-1 block text-sm font-bold text-[var(--color-brand)]">{currency.format(itemNet(item) + itemTax(item))}</strong><button type="button" onClick={onDelete} className="ml-auto mt-3 grid size-8 place-items-center rounded-lg text-[#b65349] hover:bg-[#fff0ee]" aria-label={`Eliminar concepto ${index + 1}`}><Trash2 size={15} /></button></div></div></article>;
 }
 
 void SortableConceptRow;
@@ -208,11 +223,110 @@ function SortableConceptRow({ item, index, onEdit, onDelete }: { item: InvoiceIt
   return <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={`flex items-start gap-3 bg-white px-5 py-4 ${isDragging ? "relative z-10 shadow-xl" : ""}`}><button type="button" className="mt-0.5 grid size-8 shrink-0 touch-none place-items-center rounded-lg bg-[var(--color-paper)] text-[var(--color-muted)]" aria-label={`Ordenar concepto ${index + 1}`} {...attributes} {...listeners}><GripVertical size={16} /></button><span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg bg-[var(--color-success-soft)] text-[.6rem] font-bold text-[var(--color-success)]">{String(index + 1).padStart(2, "0")}</span><button type="button" onClick={onEdit} className="min-w-0 flex-1 text-left"><strong className="block whitespace-normal break-words text-[.7rem] leading-5">{item.description}</strong><p className="mt-1 whitespace-normal break-words text-[.58rem] leading-4 text-[var(--color-muted)]">{item.internalCode && `${item.internalCode} · `}{item.satCode} · {item.satName} · {item.quantity} × {currency.format(item.unitPrice)} · IVA {item.taxRate}%{item.discount > 0 && ` · Desc. ${currency.format(item.discount)}`}</p></button><strong className="pt-1 text-[.7rem] text-[var(--color-brand)]">{currency.format(Math.max(0, item.quantity * item.unitPrice - item.discount) * (1 + item.taxRate / 100))}</strong><button type="button" onClick={onDelete} className="grid size-8 shrink-0 place-items-center rounded-lg text-[#b65349] hover:bg-[#fff0ee]"><Trash2 size={14} /></button></div>;
 }
 
-function InvoiceReviewPage({ issuer, receiver, items, totals, satCatalogs, onBack, onCancel, onStamp }: { issuer: FiscalEntity; receiver: Receiver; items: InvoiceItem[]; totals: { gross: number; discounts: number; subtotal: number; taxes: number; total: number }; satCatalogs: SatInvoiceCatalogs; onBack: () => void; onCancel: () => void; onStamp: () => void }) {
+function InvoiceReviewPage({ issuer, receiver, items, totals, satCatalogs, folioInterno, onBack, onCancel, onStamped }: { issuer: FiscalEntity; receiver: Receiver; items: InvoiceItem[]; totals: { gross: number; discounts: number; subtotal: number; taxes: number; total: number }; satCatalogs: SatInvoiceCatalogs; folioInterno: string; onBack: () => void; onCancel: () => void; onStamped: (result: StampInvoiceResult) => void }) {
   const [cfdiUse, setCfdiUse] = useState("G03");
   const [paymentMethod, setPaymentMethod] = useState("PUE");
   const [paymentForm, setPaymentForm] = useState("03");
   const [notes, setNotes] = useState("");
+  const [stamping, setStamping] = useState(false);
+  const handleStamp = async () => {
+    const issuerRegimeCode = issuer.satRegimenFiscalClave?.trim();
+    const issuerRegimeName = issuer.satRegimenFiscalNombre?.trim();
+    const use = satCatalogs.usosCfdi.find((item) => item.clave === cfdiUse);
+    const method = satCatalogs.metodosPago.find((item) => item.clave === paymentMethod);
+    const form = satCatalogs.formasPago.find((item) => item.clave === paymentForm);
+    if (!issuerRegimeCode || !issuerRegimeName) return toast.warning("El emisor no tiene un régimen fiscal configurado.");
+    if (!receiver.regimeCode || !receiver.regimeName) return toast.warning("El receptor no tiene un régimen fiscal configurado.");
+    if (!use || !method || !form) return toast.warning("Completa los datos fiscales antes de timbrar.");
+
+    const conceptos: StampInvoicePayload["conceptos"] = items.map((item) => {
+      const importe = roundMoney(itemBase(item));
+      const descuento = roundMoney(itemDiscount(item));
+      const base = roundMoney(itemNet(item));
+      const impuesto = roundMoney(itemTax(item));
+      const unit = satCatalogs.unidades.find((catalogItem) => catalogItem.clave === item.unitCode);
+      return {
+        claveProdServ: item.satCode,
+        noIdentificacion: item.internalCode.trim() || item.satCode,
+        descripcion: item.description.trim(),
+        cantidad: item.quantity,
+        claveUnidad: item.unitCode,
+        unidad: unit?.descripcion ?? item.unitCode,
+        valorUnitario: roundMoney(item.unitPrice),
+        importe,
+        objetoImp: item.taxObject,
+        descuento,
+        impuestos: item.taxObject === "02" ? [{
+          importeImpuesto: impuesto,
+          baseImpuesto: base,
+          impuesto: "002",
+          tasaOCuota: (item.taxRate / 100).toFixed(6),
+        }] : [],
+      };
+    });
+    const payloadSubTotal = roundMoney(conceptos.reduce((sum, item) => sum + item.importe, 0));
+    const payloadDiscounts = roundMoney(conceptos.reduce((sum, item) => sum + item.descuento, 0));
+    const payloadTaxes = roundMoney(conceptos.flatMap((item) => item.impuestos).reduce((sum, tax) => sum + tax.importeImpuesto, 0));
+
+
+    function getFechaMexicoISO() {
+      const ahora = new Date();
+
+      // Obtener partes en zona horaria de México
+      const formatter = new Intl.DateTimeFormat('sv-SE', {
+        timeZone: 'America/Mexico_City',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+
+      // "2026-12-14 21:09:00" -> "2026-12-14T21:09:00"
+      const fechaLocal = formatter.format(ahora).replace(' ', 'T');
+
+      // Para CFDI 4.0 (sin milisegundos ni Z):
+      return fechaLocal;
+    }
+    const payload: StampInvoicePayload = {
+      folioInterno,
+      fecha: getFechaMexicoISO(),
+      cveMetodoPago: method.clave,
+      metodoPago: method.descripcion,
+      cveFormaPago: form.clave,
+      formaPago: form.descripcion,
+      subTotal: payloadSubTotal,
+      descuentos: payloadDiscounts,
+      impuestos: payloadTaxes,
+      retenciones: 0,
+      total: roundMoney(payloadSubTotal - payloadDiscounts + payloadTaxes),
+      rfcEmisor: issuer.rfc,
+      emisor: issuer.razonSocial,
+      cveRegimenEmisor: issuerRegimeCode,
+      regimenEmisor: issuerRegimeName,
+      lugarExpedicion: issuer.codigoPostal,
+      rfcReceptor: receiver.rfc,
+      receptor: receiver.name,
+      cveRegimenReceptor: receiver.regimeCode,
+      regimenReceptor: receiver.regimeName,
+      domicilioFiscalReceptor: receiver.postalCode,
+      cveUsoCFDI: use.clave,
+      usoCFDI: use.descripcion,
+      conceptos,
+    };
+
+    setStamping(true);
+    try {
+      const result = await stampInvoice(payload);
+      toast.success("CFDI timbrado correctamente.");
+      onStamped(result);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "No fue posible timbrar la factura.");
+    } finally {
+      setStamping(false);
+    }
+  };
   return <div className="invoice-editor mx-auto w-full max-w-[88rem] pb-24">
     <PanelPageHeader eyebrow="Revisión fiscal" title="Revisa y confirma tu factura" description="Valida participantes, conceptos e importes; después completa los datos fiscales para timbrar." onBack={onBack} backLabel="Volver a la captura" />
     <div className="mt-5 grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_22rem]">
@@ -223,7 +337,7 @@ function InvoiceReviewPage({ issuer, receiver, items, totals, satCatalogs, onBac
         </section>
         <section className="overflow-hidden rounded-2xl border border-[var(--color-border)] bg-white">
           <header className="border-b border-[var(--color-border)] px-5 py-4"><p className="section-kicker">Conceptos</p><h3 className="mt-1 text-base font-semibold">{items.length} {items.length === 1 ? "concepto" : "conceptos"}</h3></header>
-          <div className="divide-y divide-[var(--color-border)]">{items.map((item, index) => <div key={item.id} className="flex items-start gap-3 px-5 py-4"><span className="grid size-7 shrink-0 place-items-center rounded-lg bg-[var(--color-success-soft)] text-[.6rem] font-bold text-[var(--color-success)]">{index + 1}</span><div className="min-w-0 flex-1"><strong className="block whitespace-normal break-words text-[.7rem] leading-5">{item.description}</strong><p className="mt-1 whitespace-normal break-words text-[.58rem] leading-4 text-[var(--color-muted)]">{item.satCode} · {item.satName} · {item.quantity} × {currency.format(item.unitPrice)}</p>{itemDiscount(item) > 0 && <p className="mt-1 text-[.58rem] text-[#b65349]">Descuento: {item.discountType === "percent" ? `${item.discount}% · ` : ""}{currency.format(itemDiscount(item))}</p>}</div><strong className="text-[.7rem] text-[var(--color-brand)]">{currency.format(itemNet(item) * (1 + item.taxRate / 100))}</strong></div>)}</div>
+          <div className="divide-y divide-[var(--color-border)]">{items.map((item, index) => <div key={item.id} className="flex items-start gap-3 px-5 py-4"><span className="grid size-7 shrink-0 place-items-center rounded-lg bg-[var(--color-success-soft)] text-[.6rem] font-bold text-[var(--color-success)]">{index + 1}</span><div className="min-w-0 flex-1"><strong className="block whitespace-normal break-words text-[.7rem] leading-5">{item.description}</strong><p className="mt-1 whitespace-normal break-words text-[.58rem] leading-4 text-[var(--color-muted)]">{item.satCode} · {item.satName} · {item.quantity} × {currency.format(item.unitPrice)}</p>{itemDiscount(item) > 0 && <p className="mt-1 text-[.58rem] text-[#b65349]">Descuento: {item.discountType === "percent" ? `${item.discount}% · ` : ""}{currency.format(itemDiscount(item))}</p>}</div><strong className="text-[.7rem] text-[var(--color-brand)]">{currency.format(itemNet(item) + itemTax(item))}</strong></div>)}</div>
         </section>
       </div>
       <aside className="space-y-5 xl:sticky xl:top-20">
@@ -239,16 +353,16 @@ function InvoiceReviewPage({ issuer, receiver, items, totals, satCatalogs, onBac
         <div className="rounded-2xl bg-[var(--color-brand)] p-5 text-white shadow-xl"><p className="text-[.55rem] font-bold uppercase tracking-[.12em] text-[var(--color-mint)]">Totales finales</p><div className="mt-5 space-y-3 text-xs"><SummaryRow label="Importe bruto" value={currency.format(totals.gross)} /><SummaryRow label="Descuentos" value={`-${currency.format(totals.discounts)}`} /><SummaryRow label="Subtotal" value={currency.format(totals.subtotal)} /><SummaryRow label="IVA" value={currency.format(totals.taxes)} /><div className="border-t border-white/10 pt-4 text-right"><span className="block text-[.58rem] text-white/50">Total MXN</span><strong className="font-display text-2xl text-[var(--color-accent)]">{currency.format(totals.total)}</strong></div></div></div>
       </aside>
     </div>
-    <footer className="dashboard-action-bar border-t border-[var(--color-border)] bg-white/95 px-5 py-3 backdrop-blur sm:px-7"><div className="mx-auto flex max-w-[88rem] items-center justify-between"><button type="button" onClick={onCancel} className="text-[.67rem] font-semibold text-[var(--color-muted)]">Cancelar captura</button><div className="flex gap-2"><button type="button" onClick={onBack} className="h-10 rounded-xl bg-[var(--color-paper)] px-5 text-[.67rem] font-semibold text-[var(--color-brand)]">Volver a editar</button><button type="button" onClick={onStamp} className="inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--color-accent)] px-6 text-[.67rem] font-bold text-[var(--color-brand-deep)]"><FileCheck2 size={16} /> Timbrar factura</button></div></div></footer>
+    <footer className="dashboard-action-bar border-t border-[var(--color-border)] bg-white/95 px-5 py-3 backdrop-blur sm:px-7"><div className="mx-auto flex max-w-[88rem] items-center justify-between"><button type="button" onClick={onCancel} disabled={stamping} className="text-[.67rem] font-semibold text-[var(--color-muted)] disabled:opacity-50">Cancelar captura</button><div className="flex gap-2"><button type="button" onClick={onBack} disabled={stamping} className="h-10 rounded-xl bg-[var(--color-paper)] px-5 text-[.67rem] font-semibold text-[var(--color-brand)] disabled:opacity-50">Volver a editar</button><button type="button" onClick={handleStamp} disabled={stamping} className="inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--color-accent)] px-6 text-[.67rem] font-bold text-[var(--color-brand-deep)] disabled:cursor-wait disabled:opacity-65"><FileCheck2 size={16} /> {stamping ? "Timbrando…" : "Timbrar factura"}</button></div></div></footer>
   </div>;
 }
 
-function StampedInvoicePage({ issuer, receiver, totals, onBack }: { issuer: FiscalEntity; receiver: Receiver; totals: { total: number }; onBack: () => void }) {
+function StampedInvoicePage({ issuer, receiver, totals, folioInterno, result, onBack }: { issuer: FiscalEntity; receiver: Receiver; totals: { total: number }; folioInterno: string; result: StampInvoiceResult; onBack: () => void }) {
   const [zoom, setZoom] = useState(100);
-  const pdfPath = "/documents/cotizacion-planes-carti.pdf";
-  const pdfUrl = `${pdfPath}#toolbar=0&navpanes=0&zoom=${zoom}`;
-  const uuid = "SIM-8C24A87E-7D3B-4C92-98D1-20261114";
+  const pdfPath = pdfDataUrl(result);
+  const pdfUrl = pdfPath ? `${pdfPath}#toolbar=0&navpanes=0&zoom=${zoom}` : "";
   const printPdf = () => {
+    if (!pdfPath) return toast.warning("El PDF del comprobante no está disponible.");
     const win = window.open(pdfPath, "_blank", "noopener,noreferrer");
     if (!win) toast.warning("Permite ventanas emergentes para imprimir el PDF.");
   };
@@ -260,7 +374,7 @@ function StampedInvoicePage({ issuer, receiver, totals, onBack }: { issuer: Fisc
           <div className="rounded-2xl bg-[linear-gradient(145deg,var(--color-brand),var(--color-brand-deep))] p-5 text-white">
             <span className="grid size-11 place-items-center rounded-xl bg-white/10 text-[var(--color-mint)]"><FileCheck2 size={21} /></span>
             <p className="mt-5 text-[.55rem] font-bold uppercase tracking-[.14em] text-[var(--color-mint)]">Folio fiscal</p>
-            <strong className="mt-2 block break-all text-xs leading-5">{uuid}</strong>
+            <strong className="mt-2 block break-all text-xs leading-5">{result.uuid}</strong>
             <div className="mt-5 border-t border-white/10 pt-4"><span className="text-[.58rem] text-white/55">Total del CFDI</span><strong className="mt-1 block font-display text-2xl text-[var(--color-accent)]">{currency.format(totals.total)}</strong></div>
           </div>
           <div className="mt-5 space-y-3">
@@ -268,8 +382,8 @@ function StampedInvoicePage({ issuer, receiver, totals, onBack }: { issuer: Fisc
             <PartyReview label="Receptor" name={receiver.name} detail={`RFC ${receiver.rfc}`} />
           </div>
           <div className="mt-5 grid gap-2">
-            <a href={pdfPath} download="factura-simulada.pdf" className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[var(--color-accent)] text-[.67rem] font-bold text-[var(--color-brand-deep)]"><Download size={15} /> Descargar PDF</a>
-            <button type="button" onClick={() => toast.info("El XML estará disponible al conectar el timbrado real.")} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-[var(--color-border)] text-[.67rem] font-semibold text-[var(--color-brand)]"><FileText size={15} /> Descargar XML</button>
+            <button type="button" onClick={() => { try { downloadStampedPdf(result, folioInterno); } catch (error) { toast.error(error instanceof Error ? error.message : "El PDF no está disponible."); } }} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[var(--color-accent)] text-[.67rem] font-bold text-[var(--color-brand-deep)]"><Download size={15} /> Descargar PDF</button>
+            <button type="button" onClick={() => downloadStampedXml(result, folioInterno)} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-[var(--color-border)] text-[.67rem] font-semibold text-[var(--color-brand)]"><FileText size={15} /> Descargar XML</button>
             <button type="button" onClick={() => toast.success(`Comprobante preparado para enviarse a ${receiver.email || "correo del receptor"}.`)} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-[var(--color-border)] text-[.67rem] font-semibold text-[var(--color-brand)]"><Mail size={15} /> Enviar por correo</button>
           </div>
         </aside>
@@ -281,10 +395,10 @@ function StampedInvoicePage({ issuer, receiver, totals, onBack }: { issuer: Fisc
               <span className="w-12 text-center text-[.6rem] font-semibold text-[var(--color-muted)]">{zoom}%</span>
               <button type="button" onClick={() => setZoom((value) => Math.min(180, value + 10))} className="grid size-8 place-items-center rounded-lg hover:bg-[var(--color-paper)]" title="Acercar"><ZoomIn size={15} /></button>
               <button type="button" onClick={printPdf} className="grid size-8 place-items-center rounded-lg hover:bg-[var(--color-paper)]" title="Abrir para imprimir"><Printer size={15} /></button>
-              <a href={pdfPath} target="_blank" rel="noreferrer" className="grid size-8 place-items-center rounded-lg hover:bg-[var(--color-paper)]" title="Abrir PDF"><ExternalLink size={15} /></a>
+              <button type="button" onClick={printPdf} className="grid size-8 place-items-center rounded-lg hover:bg-[var(--color-paper)]" title="Abrir PDF"><ExternalLink size={15} /></button>
             </div>
           </header>
-          <div className="h-[calc(100vh-15rem)] min-h-[38rem] p-4 sm:p-6"><iframe key={pdfUrl} src={pdfUrl} title="Visor de factura timbrada" className="h-full w-full rounded-xl border border-[var(--color-border)] bg-white shadow-[0_10px_30px_rgba(12,52,47,.1)]" /></div>
+          <div className="h-[calc(100vh-15rem)] min-h-[38rem] p-4 sm:p-6">{pdfUrl ? <iframe key={pdfUrl} src={pdfUrl} title="Visor de factura timbrada" className="h-full w-full rounded-xl border border-[var(--color-border)] bg-white shadow-[0_10px_30px_rgba(12,52,47,.1)]" /> : <div className="grid h-full place-items-center rounded-xl border border-dashed border-[var(--color-border)] bg-white text-xs text-[var(--color-muted)]">El PDF no está disponible.</div>}</div>
         </div>
       </div>
     </section>
@@ -319,8 +433,25 @@ function Avatar({ value, fallback, small = false }: { value?: string | null; fal
 
 function ManualReceiverForm({ onCancel, onSave }: { onCancel: () => void; onSave: (receiver: Receiver) => void }) {
   const [name, setName] = useState(""); const [rfc, setRfc] = useState(""); const [postalCode, setPostalCode] = useState(""); const [email, setEmail] = useState("");
-  const save = () => { if (!name.trim() || !rfc.trim() || !postalCode.trim()) return toast.warning("Nombre, RFC y código postal son obligatorios."); onSave({ id: crypto.randomUUID(), name: name.trim(), rfc: rfc.trim().toUpperCase(), postalCode: postalCode.trim(), email: email.trim(), regime: "601 · General de Ley Personas Morales" }); };
-  return <div className="rounded-2xl border border-[var(--color-brand)]/15 bg-[var(--color-paper)]/45 p-4"><div className="mb-4 flex items-center justify-between"><strong className="text-xs">Captura rápida de cliente</strong><button type="button" onClick={onCancel}><X size={15} /></button></div><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><Field label="Nombre o razón social" value={name} onChange={setName} /><Field label="RFC" value={rfc} onChange={setRfc} /><Field label="Código postal" value={postalCode} onChange={setPostalCode} /><Field label="Correo electrónico" value={email} onChange={setEmail} /></div><div className="mt-4 flex justify-end gap-2"><button type="button" onClick={onCancel} className="px-4 py-2 text-[.65rem] text-[var(--color-muted)]">Cancelar</button><button type="button" onClick={save} className="rounded-xl bg-[var(--color-brand)] px-4 py-2 text-[.65rem] font-semibold text-white">Usar este cliente</button></div></div>;
+  const [regimes, setRegimes] = useState<SatRegimenFiscal[]>([]); const [regimeId, setRegimeId] = useState(""); const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    getSatRegimenesFiscales(controller.signal)
+      .then((items) => { setRegimes(items); setRegimeId((current) => current || String(items[0]?.id ?? "")); })
+      .catch((error: unknown) => { if (!(error instanceof Error && error.name === "AbortError")) toast.error(error instanceof Error ? error.message : "No fue posible cargar los regímenes fiscales."); });
+    return () => controller.abort();
+  }, []);
+  const save = async () => {
+    if (!name.trim() || !rfc.trim() || !postalCode.trim() || !regimeId) return toast.warning("Nombre, RFC, régimen fiscal y código postal son obligatorios.");
+    setSaving(true);
+    try {
+      const created = await createReceiver({ razonSocial: name.trim(), rfc: rfc.trim().toUpperCase(), codigoPostal: postalCode.trim(), correoElectronico: email.trim() || undefined, satRegimenFiscalId: Number(regimeId) });
+      toast.success("Cliente agregado a la cartera de la red comercial.");
+      onSave(created);
+    } catch (error) { toast.error(error instanceof Error ? error.message : "No fue posible crear el cliente."); }
+    finally { setSaving(false); }
+  };
+  return <div className="rounded-2xl border border-[var(--color-brand)]/15 bg-[var(--color-paper)]/45 p-4"><div className="mb-4 flex items-center justify-between"><div><strong className="text-xs">Nuevo cliente</strong><p className="mt-1 text-[.6rem] text-[var(--color-muted)]">Estará disponible para todos los emisores de tu red comercial.</p></div><button type="button" onClick={onCancel}><X size={15} /></button></div><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5"><Field label="Nombre o razón social" value={name} onChange={setName} /><Field label="RFC" value={rfc} onChange={setRfc} /><SearchableSelectField label="Régimen fiscal" value={regimeId} onChange={setRegimeId} options={regimes.map((item) => [String(item.id), `${item.clave} · ${item.nombre}`])} /><Field label="Código postal" value={postalCode} onChange={setPostalCode} /><Field label="Correo electrónico" value={email} onChange={setEmail} /></div><div className="mt-4 flex justify-end gap-2"><button type="button" onClick={onCancel} className="px-4 py-2 text-[.65rem] text-[var(--color-muted)]">Cancelar</button><button type="button" onClick={save} disabled={saving} className="rounded-xl bg-[var(--color-brand)] px-4 py-2 text-[.65rem] font-semibold text-white disabled:opacity-60">{saving ? "Guardando…" : "Guardar y usar cliente"}</button></div></div>;
 }
 
 function Field({ label, value, onChange, autoFocus = false }: { label: string; value: string; onChange: (value: string) => void; autoFocus?: boolean }) { return <label><span className="field-label">{label}</span><input autoFocus={autoFocus} value={value} onChange={(event) => onChange(event.target.value)} className="field-control" /></label>; }

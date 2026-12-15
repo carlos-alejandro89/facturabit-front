@@ -124,6 +124,8 @@ export function AddEmitterForm({ onBack, onCreated, initialEmitter }: AddEmitter
         neighborhood: entity.colonia ?? "",
         city: entity.ciudad ?? "",
         state: entity.estado ?? "",
+        pdfTemplate: entity.plantillaPdf || initialEmitter?.pdfTemplate || "carti-verde",
+        logoBase64: entity.logoBase64 ?? initialEmitter?.logoBase64,
       });
       toast.success(isEditing ? "Emisor actualizado correctamente." : "Emisor creado correctamente.");
     } catch (error) {

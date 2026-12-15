@@ -1,4 +1,4 @@
-import { Building2, CheckCircle2, Eye, EyeOff, FileCheck2, FileKey2, ImagePlus, KeyRound, PencilLine, Plus, ShieldCheck, Upload, X } from "lucide-react";
+import { Building2, Check, CheckCircle2, Eye, EyeOff, FileCheck2, FileKey2, ImagePlus, KeyRound, LayoutTemplate, PencilLine, Plus, Save, ShieldCheck, Upload, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { PanelPageHeader } from "../../../shared/components/PanelPageHeader";
@@ -6,6 +6,7 @@ import type { EmitterSummary } from "./EmitterCard";
 import { AddEmitterForm } from "./AddEmitterForm";
 import { getDigitalCertificates, uploadDigitalCertificate, type CertificateInfo, type DigitalCertificateRecord } from "../services/certificateService";
 import { CertificatePanelSkeleton } from "../../../shared/components/Skeleton";
+import { updateFiscalEntityVisualIdentity } from "../services/emitterService";
 
 interface EmitterConfigurationProps {
   emitter: EmitterSummary;
@@ -25,6 +26,9 @@ export function EmitterConfiguration({ emitter, onBack, onUpdated }: EmitterConf
   const [certificates, setCertificates] = useState<DigitalCertificateRecord[]>([]);
   const [isLoadingCertificates, setIsLoadingCertificates] = useState(false);
   const [showCertificateForm, setShowCertificateForm] = useState(false);
+  const [pdfTemplate, setPdfTemplate] = useState<"clasica" | "carti-verde">(emitter.pdfTemplate || "carti-verde");
+  const [logoBase64, setLogoBase64] = useState(emitter.logoBase64 ?? "");
+  const [savingIdentity, setSavingIdentity] = useState(false);
 
   useEffect(() => {
     if (activeSection !== "certificate") return;
@@ -64,6 +68,27 @@ export function EmitterConfiguration({ emitter, onBack, onUpdated }: EmitterConf
     } finally {
       setIsUploadingCertificate(false);
     }
+  };
+
+  const selectLogo = (file?: File) => {
+    if (!file) return;
+    if (!(["image/png", "image/jpeg"].includes(file.type))) return toast.warning("Selecciona un logotipo PNG o JPG.");
+    if (file.size > 2 * 1024 * 1024) return toast.warning("El logotipo no puede superar 2 MB.");
+    const reader = new FileReader();
+    reader.onload = () => setLogoBase64(String(reader.result ?? ""));
+    reader.onerror = () => toast.error("No fue posible leer el logotipo.");
+    reader.readAsDataURL(file);
+  };
+
+  const saveIdentity = async () => {
+    setSavingIdentity(true);
+    try {
+      await updateFiscalEntityVisualIdentity(emitter.id, pdfTemplate, logoBase64 || null);
+      onUpdated({ ...emitter, pdfTemplate, logoBase64: logoBase64 || undefined });
+      toast.success("Plantilla y logotipo guardados correctamente.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "No fue posible guardar la identidad visual.");
+    } finally { setSavingIdentity(false); }
   };
 
   if (editingFiscalData) {
@@ -143,18 +168,28 @@ export function EmitterConfiguration({ emitter, onBack, onUpdated }: EmitterConf
         </section>)}
 
         {activeSection === "identity" && (
-        <section className="rounded-2xl border border-[var(--color-border)] bg-white p-5 sm:p-6">
-          <span className="grid size-10 place-items-center rounded-xl bg-[var(--color-success-soft)]/55 text-[var(--color-brand)]"><ImagePlus size={18} strokeWidth={1.6} /></span>
-          <h3 className="mt-5 font-display text-base font-medium">Identidad visual</h3>
-          <p className="mt-1 text-xs leading-5 text-[var(--color-muted)]">Personaliza el logotipo que aparecerá en la representación impresa.</p>
-          <label className="mt-5 grid min-h-28 cursor-pointer place-items-center rounded-xl border border-dashed border-[#cfd9d5] bg-[#fafbfb] p-4 text-center hover:bg-white">
-            <span>
-              <ImagePlus className="mx-auto text-[var(--color-muted)]" size={20} strokeWidth={1.5} />
-              <strong className="mt-2 block text-[.7rem] font-medium text-[var(--color-brand)]">Subir logotipo</strong>
-              <small className="mt-1 block text-[.62rem] text-[var(--color-muted)]">PNG, JPG o SVG · Máx. 2 MB</small>
-            </span>
-            <input type="file" accept="image/png,image/jpeg,image/svg+xml" className="hidden" />
-          </label>
+        <section className="overflow-hidden rounded-2xl border border-[var(--color-border)] bg-white">
+          <header className="flex items-center gap-3 border-b border-[var(--color-border)] px-5 py-4"><span className="grid size-10 place-items-center rounded-xl bg-[var(--color-success-soft)]/55 text-[var(--color-brand)]"><LayoutTemplate size={18} strokeWidth={1.6} /></span><div><h3 className="font-display text-base font-medium">Representación impresa</h3><p className="mt-1 text-[.65rem] text-[var(--color-muted)]">Elige el formato PDF y el logotipo que utilizará este emisor.</p></div></header>
+          <div className="grid gap-6 p-5 lg:grid-cols-[minmax(0,1fr)_18rem] sm:p-6">
+            <div>
+              <p className="field-label">Plantilla del CFDI</p>
+              <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                {([{ id: "carti-verde", name: "Carti Verde", description: "Diseño moderno, jerarquía clara y paleta institucional.", accent: "bg-[var(--color-brand)]" }, { id: "clasica", name: "Clásica", description: "Formato compacto y operativo con alta densidad de información.", accent: "bg-[#34343e]" }] as const).map((template) => <button key={template.id} type="button" onClick={() => setPdfTemplate(template.id)} className={`relative overflow-hidden rounded-2xl border p-3 text-left transition ${pdfTemplate === template.id ? "border-[var(--color-brand)] ring-2 ring-[var(--color-brand)]/10" : "border-[var(--color-border)] hover:border-[var(--color-brand)]/30"}`}>
+                  <div className="aspect-[.76] rounded-xl border border-[var(--color-border)] bg-white p-3 shadow-sm"><div className={`h-5 rounded-t-md ${template.accent}`} /><div className="mt-2 grid grid-cols-[1fr_.65fr] gap-2"><div className="space-y-1"><i className="block h-2 rounded bg-[#dfe5e2]" /><i className="block h-2 w-3/4 rounded bg-[#edf0ef]" /></div><div className="h-9 rounded bg-[#f0f2f1]" /></div><div className="mt-3 h-3 rounded bg-[#e6eae8]" /><div className="mt-1 grid grid-cols-4 gap-1">{[1,2,3,4].map((item) => <i key={item} className="block h-16 rounded bg-[#f5f7f6]" />)}</div><div className="mt-3 ml-auto h-14 w-2/5 rounded bg-[#edf1ef]" /></div>
+                  <div className="mt-3 flex items-start justify-between gap-3"><span><strong className="block text-[.72rem] text-[var(--color-ink)]">{template.name}</strong><small className="mt-1 block text-[.59rem] leading-4 text-[var(--color-muted)]">{template.description}</small></span>{pdfTemplate === template.id && <span className="grid size-6 shrink-0 place-items-center rounded-full bg-[var(--color-brand)] text-white"><Check size={13} /></span>}</div>
+                </button>)}
+              </div>
+            </div>
+            <div>
+              <p className="field-label">Logotipo del emisor</p>
+              <label className="mt-3 grid min-h-44 cursor-pointer place-items-center overflow-hidden rounded-2xl border border-dashed border-[#cfd9d5] bg-[#fafbfb] p-4 text-center hover:bg-white">
+                {logoBase64 ? <span className="w-full"><img src={logoBase64} alt={`Logotipo de ${emitter.commercialName}`} className="mx-auto max-h-24 max-w-full object-contain" /><strong className="mt-4 block text-[.68rem] font-medium text-[var(--color-brand)]">Cambiar logotipo</strong></span> : <span><ImagePlus className="mx-auto text-[var(--color-muted)]" size={22} strokeWidth={1.5} /><strong className="mt-3 block text-[.7rem] font-medium text-[var(--color-brand)]">Subir logotipo</strong><small className="mt-1 block text-[.62rem] text-[var(--color-muted)]">PNG o JPG · Máx. 2 MB</small></span>}
+                <input type="file" accept="image/png,image/jpeg" className="hidden" onChange={(event) => selectLogo(event.target.files?.[0])} />
+              </label>
+              {logoBase64 && <button type="button" onClick={() => setLogoBase64("")} className="mt-2 text-[.61rem] font-medium text-[#b65349]">Eliminar logotipo</button>}
+            </div>
+          </div>
+          <footer className="flex justify-end border-t border-[var(--color-border)] bg-[var(--color-paper)]/35 px-5 py-4"><button type="button" onClick={saveIdentity} disabled={savingIdentity} className="inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--color-accent)] px-5 text-[.68rem] font-semibold text-[var(--color-brand-deep)] disabled:opacity-60"><Save size={15} /> {savingIdentity ? "Guardando…" : "Guardar identidad visual"}</button></footer>
         </section>)}
       </div>
     </div>
