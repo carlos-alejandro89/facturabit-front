@@ -103,3 +103,24 @@ export async function getDigitalCertificates(
   }
   return result.data;
 }
+
+export async function deleteDigitalCertificate(rfc: string, id: number): Promise<string> {
+  const token = getSession()?.token;
+  if (!token) throw new Error("Tu sesión expiró. Inicia sesión nuevamente.");
+
+  let response: Response;
+  try {
+    response = await fetch(`${apiUrl}/api/emisores/${encodeURIComponent(rfc)}/certificados/${id}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  } catch {
+    throw new Error("No fue posible comunicarse con Carti.");
+  }
+
+  const result = await response.json().catch(() => undefined) as ApiResponse<unknown> | undefined;
+  if (!response.ok || !result?.success) {
+    throw new Error(result?.mensaje ?? "No fue posible eliminar el certificado.");
+  }
+  return result.mensaje ?? "Certificado enviado a la papelera correctamente.";
+}

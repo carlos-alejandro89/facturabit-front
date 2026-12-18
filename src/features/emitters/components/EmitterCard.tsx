@@ -17,7 +17,7 @@ export interface EmitterSummary {
   neighborhood?: string;
   city?: string;
   state?: string;
-  pdfTemplate: "clasica" | "carti-verde";
+  pdfTemplate: "clasica" | "carti-verde" | "softi";
   logoBase64?: string;
 }
 

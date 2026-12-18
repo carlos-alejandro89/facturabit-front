@@ -1,10 +1,10 @@
-import { Building2, Check, CheckCircle2, Eye, EyeOff, FileCheck2, FileKey2, ImagePlus, KeyRound, LayoutTemplate, PencilLine, Plus, Save, ShieldCheck, Upload, X } from "lucide-react";
+import { Building2, Check, CheckCircle2, Eye, EyeOff, FileCheck2, FileKey2, ImagePlus, KeyRound, LayoutTemplate, PencilLine, Plus, Save, ShieldCheck, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { PanelPageHeader } from "../../../shared/components/PanelPageHeader";
 import type { EmitterSummary } from "./EmitterCard";
 import { AddEmitterForm } from "./AddEmitterForm";
-import { getDigitalCertificates, uploadDigitalCertificate, type CertificateInfo, type DigitalCertificateRecord } from "../services/certificateService";
+import { deleteDigitalCertificate, getDigitalCertificates, uploadDigitalCertificate, type CertificateInfo, type DigitalCertificateRecord } from "../services/certificateService";
 import { CertificatePanelSkeleton } from "../../../shared/components/Skeleton";
 import { updateFiscalEntityVisualIdentity } from "../services/emitterService";
 
@@ -26,7 +26,8 @@ export function EmitterConfiguration({ emitter, onBack, onUpdated }: EmitterConf
   const [certificates, setCertificates] = useState<DigitalCertificateRecord[]>([]);
   const [isLoadingCertificates, setIsLoadingCertificates] = useState(false);
   const [showCertificateForm, setShowCertificateForm] = useState(false);
-  const [pdfTemplate, setPdfTemplate] = useState<"clasica" | "carti-verde">(emitter.pdfTemplate || "carti-verde");
+  const [deletingCertificateId, setDeletingCertificateId] = useState<number>();
+  const [pdfTemplate, setPdfTemplate] = useState<"clasica" | "carti-verde" | "softi">(emitter.pdfTemplate || "carti-verde");
   const [logoBase64, setLogoBase64] = useState(emitter.logoBase64 ?? "");
   const [savingIdentity, setSavingIdentity] = useState(false);
 
@@ -67,6 +68,23 @@ export function EmitterConfiguration({ emitter, onBack, onUpdated }: EmitterConf
       toast.error(error instanceof Error ? error.message : "No fue posible guardar el certificado.");
     } finally {
       setIsUploadingCertificate(false);
+    }
+  };
+
+  const deleteCertificate = async (certificate: DigitalCertificateRecord) => {
+    if (!window.confirm(`¿Enviar el certificado ${certificate.numeroSerie} a la papelera?`)) return;
+    setDeletingCertificateId(certificate.id);
+    try {
+      const message = await deleteDigitalCertificate(emitter.rfc, certificate.id);
+      const remaining = certificates.filter((item) => item.id !== certificate.id);
+      setCertificates(remaining);
+      if (!remaining.some((item) => item.vigente))
+        onUpdated({ ...emitter, certificateStatus: "Pendiente" });
+      toast.success(message);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "No fue posible eliminar el certificado.");
+    } finally {
+      setDeletingCertificateId(undefined);
     }
   };
 
@@ -164,7 +182,39 @@ export function EmitterConfiguration({ emitter, onBack, onUpdated }: EmitterConf
             <button type="button" onClick={saveCertificate} disabled={!cerFile || !keyFile || !certificatePassword || isUploadingCertificate} className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--color-brand)] px-4 py-3 text-[.68rem] font-medium text-white transition hover:bg-[var(--color-brand-deep)] disabled:cursor-not-allowed disabled:opacity-40"><ShieldCheck size={14} /> {isUploadingCertificate ? "Validando certificado…" : certificates.length === 0 ? "Validar y guardar primer certificado" : "Validar y guardar certificado"}</button>
           </div>}
 
-          {certificates.length > 0 && <div className="overflow-x-auto"><table className="w-full min-w-[46rem] text-left text-[.64rem]"><thead className="border-b border-[var(--color-border)] bg-[#fafbf9] text-[.57rem] uppercase tracking-[.07em] text-[var(--color-muted)]"><tr><th className="px-5 py-3 font-medium">Número de serie</th><th className="px-3 py-3 font-medium">Válido desde</th><th className="px-3 py-3 font-medium">Válido hasta</th><th className="px-3 py-3 font-medium">Protección</th><th className="px-5 py-3 text-right font-medium">Estado</th></tr></thead><tbody className="divide-y divide-[var(--color-border)]">{certificates.map((certificate) => <tr key={certificate.id} className="transition hover:bg-[#fafcfb]"><td className="px-5 py-4"><strong className="block max-w-48 truncate font-medium text-[var(--color-ink)]" title={certificate.numeroSerie}>{certificate.numeroSerie}</strong><span className="mt-1 block text-[.56rem] text-[var(--color-muted)]">{certificate.archivoCer}</span></td><td className="whitespace-nowrap px-3 py-4 text-[var(--color-muted)]">{new Intl.DateTimeFormat("es-MX", { dateStyle: "medium" }).format(new Date(certificate.validoDesde))}</td><td className="whitespace-nowrap px-3 py-4 text-[var(--color-muted)]">{new Intl.DateTimeFormat("es-MX", { dateStyle: "medium" }).format(new Date(certificate.validoHasta))}</td><td className="px-3 py-4 text-[var(--color-muted)]">AES-256-GCM · {certificate.tamanoClave} bits</td><td className="px-5 py-4 text-right"><span className={`inline-flex rounded-full px-2.5 py-1 text-[.57rem] font-medium ${certificate.estado === "Vigente" ? "bg-[var(--color-success-soft)] text-[var(--color-success)]" : certificate.estado === "Próximo" ? "bg-[#fff5db] text-[#9a6505]" : "bg-[#fff0f0] text-[#b43b3b]"}`}>{certificate.estado}</span></td></tr>)}</tbody></table></div>}
+          {certificates.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[50rem] text-left text-[.64rem]">
+                <thead className="border-b border-[var(--color-border)] bg-[#fafbf9] text-[.57rem] uppercase tracking-[.07em] text-[var(--color-muted)]">
+                  <tr>
+                    <th className="px-5 py-3 font-medium">Número de serie</th>
+                    <th className="px-3 py-3 font-medium">Válido desde</th>
+                    <th className="px-3 py-3 font-medium">Válido hasta</th>
+                    <th className="px-3 py-3 font-medium">Protección</th>
+                    <th className="px-3 py-3 text-right font-medium">Estado</th>
+                    <th className="px-5 py-3 text-right font-medium">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--color-border)]">
+                  {certificates.map((certificate) => (
+                    <tr key={certificate.id} className="transition hover:bg-[#fafcfb]">
+                      <td className="px-5 py-4">
+                        <strong className="block max-w-48 truncate font-medium text-[var(--color-ink)]" title={certificate.numeroSerie}>{certificate.numeroSerie}</strong>
+                        <span className="mt-1 block text-[.56rem] text-[var(--color-muted)]">{certificate.archivoCer}</span>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-4 text-[var(--color-muted)]">{new Intl.DateTimeFormat("es-MX", { dateStyle: "medium" }).format(new Date(certificate.validoDesde))}</td>
+                      <td className="whitespace-nowrap px-3 py-4 text-[var(--color-muted)]">{new Intl.DateTimeFormat("es-MX", { dateStyle: "medium" }).format(new Date(certificate.validoHasta))}</td>
+                      <td className="px-3 py-4 text-[var(--color-muted)]">AES-256-GCM · {certificate.tamanoClave} bits</td>
+                      <td className="px-3 py-4 text-right"><span className={`inline-flex rounded-full px-2.5 py-1 text-[.57rem] font-medium ${certificate.estado === "Vigente" ? "bg-[var(--color-success-soft)] text-[var(--color-success)]" : certificate.estado === "Próximo" ? "bg-[#fff5db] text-[#9a6505]" : "bg-[#fff0f0] text-[#b43b3b]"}`}>{certificate.estado}</span></td>
+                      <td className="px-5 py-4 text-right">
+                        <button type="button" onClick={() => deleteCertificate(certificate)} disabled={deletingCertificateId === certificate.id} className="inline-grid size-8 place-items-center rounded-lg text-[#b65349] transition hover:bg-[#fff0f0] disabled:cursor-wait disabled:opacity-40" title="Enviar certificado a la papelera" aria-label={`Eliminar certificado ${certificate.numeroSerie}`}><Trash2 size={14} /></button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>)}
 
         {activeSection === "identity" && (
@@ -173,8 +223,8 @@ export function EmitterConfiguration({ emitter, onBack, onUpdated }: EmitterConf
           <div className="grid gap-6 p-5 lg:grid-cols-[minmax(0,1fr)_18rem] sm:p-6">
             <div>
               <p className="field-label">Plantilla del CFDI</p>
-              <div className="mt-3 grid gap-4 sm:grid-cols-2">
-                {([{ id: "carti-verde", name: "Carti Verde", description: "Diseño moderno, jerarquía clara y paleta institucional.", accent: "bg-[var(--color-brand)]" }, { id: "clasica", name: "Clásica", description: "Formato compacto y operativo con alta densidad de información.", accent: "bg-[#34343e]" }] as const).map((template) => <button key={template.id} type="button" onClick={() => setPdfTemplate(template.id)} className={`relative overflow-hidden rounded-2xl border p-3 text-left transition ${pdfTemplate === template.id ? "border-[var(--color-brand)] ring-2 ring-[var(--color-brand)]/10" : "border-[var(--color-border)] hover:border-[var(--color-brand)]/30"}`}>
+              <div className="mt-3 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                {([{ id: "carti-verde", name: "Carti Verde", description: "Diseño moderno, jerarquía clara y paleta institucional.", accent: "bg-[var(--color-brand)]" }, { id: "softi", name: "Softi", description: "Composición ejecutiva con acentos naranja y tarjetas redondeadas.", accent: "bg-[#ff7a19]" }, { id: "clasica", name: "Clásica", description: "Formato compacto y operativo con alta densidad de información.", accent: "bg-[#34343e]" }] as const).map((template) => <button key={template.id} type="button" onClick={() => setPdfTemplate(template.id)} className={`relative overflow-hidden rounded-2xl border p-3 text-left transition ${pdfTemplate === template.id ? "border-[var(--color-brand)] ring-2 ring-[var(--color-brand)]/10" : "border-[var(--color-border)] hover:border-[var(--color-brand)]/30"}`}>
                   <div className="aspect-[.76] rounded-xl border border-[var(--color-border)] bg-white p-3 shadow-sm"><div className={`h-5 rounded-t-md ${template.accent}`} /><div className="mt-2 grid grid-cols-[1fr_.65fr] gap-2"><div className="space-y-1"><i className="block h-2 rounded bg-[#dfe5e2]" /><i className="block h-2 w-3/4 rounded bg-[#edf0ef]" /></div><div className="h-9 rounded bg-[#f0f2f1]" /></div><div className="mt-3 h-3 rounded bg-[#e6eae8]" /><div className="mt-1 grid grid-cols-4 gap-1">{[1,2,3,4].map((item) => <i key={item} className="block h-16 rounded bg-[#f5f7f6]" />)}</div><div className="mt-3 ml-auto h-14 w-2/5 rounded bg-[#edf1ef]" /></div>
                   <div className="mt-3 flex items-start justify-between gap-3"><span><strong className="block text-[.72rem] text-[var(--color-ink)]">{template.name}</strong><small className="mt-1 block text-[.59rem] leading-4 text-[var(--color-muted)]">{template.description}</small></span>{pdfTemplate === template.id && <span className="grid size-6 shrink-0 place-items-center rounded-full bg-[var(--color-brand)] text-white"><Check size={13} /></span>}</div>
                 </button>)}

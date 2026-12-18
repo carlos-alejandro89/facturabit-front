@@ -28,7 +28,7 @@ export interface FiscalEntity {
   telefonoComercial?: string | null;
   telefonoComercial2?: string | null;
   correoComercial?: string | null;
-  plantillaPdf: "clasica" | "carti-verde";
+  plantillaPdf: "clasica" | "carti-verde" | "softi";
   logoBase64?: string | null;
 }
 
@@ -98,7 +98,7 @@ export function upsertFiscalEntity(payload: UpsertFiscalEntity) {
   });
 }
 
-export function updateFiscalEntityVisualIdentity(guid: string, plantillaPdf: "clasica" | "carti-verde", logoBase64?: string | null) {
+export function updateFiscalEntityVisualIdentity(guid: string, plantillaPdf: "clasica" | "carti-verde" | "softi", logoBase64?: string | null) {
   return authorizedRequest<FiscalEntity>(`/api/entidades-fiscales/${encodeURIComponent(guid)}/identidad-visual`, {
     method: "PUT",
     body: JSON.stringify({ plantillaPdf, logoBase64: logoBase64 || null }),
