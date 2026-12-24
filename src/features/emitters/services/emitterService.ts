@@ -87,6 +87,21 @@ async function authorizedRequest<T>(path: string, init?: RequestInit): Promise<T
   return result.data;
 }
 
+export async function issuerFolios(guid: string, values?: { cfdi: number | null; cotizacion: number | null }, signal?: AbortSignal) {
+  const token = getSession()?.token;
+  if (!token) throw new Error("Tu sesión expiró.");
+  const response = await fetch(`${apiUrl}/api/entidades-fiscales/${encodeURIComponent(guid)}/folios`, {
+    signal, method: values ? "PUT" : "GET",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: values ? JSON.stringify(values) : undefined,
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw new Error(error?.mensaje ?? "No fue posible consultar o guardar los folios.");
+  }
+  return response.status === 204 ? undefined : await response.json() as { cfdi: number; cotizacion: number };
+}
+
 export function getFiscalEntities(signal?: AbortSignal) {
   return authorizedRequest<FiscalEntity[]>("/api/entidades-fiscales", { signal });
 }

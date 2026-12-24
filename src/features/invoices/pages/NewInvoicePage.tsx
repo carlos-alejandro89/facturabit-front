@@ -9,12 +9,12 @@ import { getFiscalEntities, type FiscalEntity } from "../../emitters/services/em
 import { getSatRegimenesFiscales, type SatRegimenFiscal } from "../../emitters/services/satRegimenFiscalService";
 import { searchSatProducts, type SatProduct } from "../services/satProductService";
 import { getInvoiceSatCatalogs, type SatInvoiceCatalogs } from "../services/satCatalogService";
-import { saveInvoiceDraft } from "../services/draftService";
+import { saveQuote, type Quote } from "../services/quoteService";
 import { createReceiver, searchReceivers, type Receiver } from "../services/receiverService";
 import { downloadStampedPdf, downloadStampedXml, pdfDataUrl, stampInvoice, type StampInvoicePayload, type StampInvoiceResult } from "../services/invoiceStampService";
 
-interface NewInvoicePageProps { onBack: () => void; }
-interface InvoiceItem { id: string; internalCode: string; description: string; satCode: string; satName: string; unitCode: string; quantity: number; unitPrice: number; taxRate: number; taxObject: string; discount: number; discountType: "amount" | "percent"; }
+interface NewInvoicePageProps { onBack: () => void; onQuoteSaved: () => void; source?: { quote: Quote; bill: boolean }; }
+export interface InvoiceItem { id: string; internalCode: string; description: string; satCode: string; satName: string; unitCode: string; quantity: number; unitPrice: number; taxRate: number; taxObject: string; discount: number; discountType: "amount" | "percent"; }
 const emptyItem = (): InvoiceItem => ({ id: crypto.randomUUID(), internalCode: "", description: "", satCode: "01010101", satName: "NO EXISTE EN EL CATÁLOGO", unitCode: "E48", quantity: 1, unitPrice: 0, taxRate: 16, taxObject: "02", discount: 0, discountType: "percent" });
 const currency = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
 const initials = (value: string) => value.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
@@ -26,11 +26,11 @@ const roundMoney = (value: number) => Math.round((value + Number.EPSILON) * 100)
 const emptyCatalogs: SatInvoiceCatalogs = { unidades: [], usosCfdi: [], formasPago: [], metodosPago: [] };
 const catalogOptions = (items: { clave: string; descripcion: string }[]) => items.map((item) => [item.clave, `${item.clave} · ${item.descripcion}`]);
 
-export function NewInvoicePage({ onBack }: NewInvoicePageProps) {
+export function NewInvoicePage({ onBack, onQuoteSaved, source }: NewInvoicePageProps) {
   const [issuers, setIssuers] = useState<FiscalEntity[]>([]);
-  const [issuerGuid, setIssuerGuid] = useState("");
+  const [issuerGuid, setIssuerGuid] = useState(source?.quote.emisorGuid ?? "");
   const [issuerOpen, setIssuerOpen] = useState(false);
-  const [receiver, setReceiver] = useState<Receiver>();
+  const [receiver, setReceiver] = useState<Receiver | undefined>(source?.quote.contenido.receiver);
   const [receiverQuery, setReceiverQuery] = useState("");
   const [receiverOpen, setReceiverOpen] = useState(false);
   const [receiverResults, setReceiverResults] = useState<Receiver[]>([]);
@@ -38,12 +38,14 @@ export function NewInvoicePage({ onBack }: NewInvoicePageProps) {
   const [manualReceiver, setManualReceiver] = useState(false);
   const [conceptModalOpen, setConceptModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<InvoiceItem>();
-  const [items, setItems] = useState<InvoiceItem[]>([]);
+  const [items, setItems] = useState<InvoiceItem[]>(() => source?.quote.contenido.items.map(item => ({ ...item, id: crypto.randomUUID() })) ?? []);
   const [reviewing, setReviewing] = useState(false);
   const [stampResult, setStampResult] = useState<StampInvoiceResult>();
   const [folioInterno] = useState(() => `WEB-${Date.now().toString(36).toUpperCase()}`);
+  const [quoteOptionsOpen, setQuoteOptionsOpen] = useState(false);
+  const [vigencia, setVigencia] = useState("");
+  const [tiempoEntrega, setTiempoEntrega] = useState("");
   const [savingDraft, setSavingDraft] = useState(false);
-  const [savedDraftGuid, setSavedDraftGuid] = useState("");
   const [satCatalogs, setSatCatalogs] = useState<SatInvoiceCatalogs>(emptyCatalogs);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
@@ -97,21 +99,29 @@ export function NewInvoicePage({ onBack }: NewInvoicePageProps) {
   };
 
   const saveDraft = async () => {
-    if (!issuer) return toast.warning("Selecciona el emisor antes de guardar el borrador.");
+    if (!issuer || !receiver || !items.length) return toast.warning("Selecciona el emisor, el cliente y agrega al menos un concepto.");
     setSavingDraft(true);
     try {
-      const saved = await saveInvoiceDraft({ emisorGuid: issuer.guid, receptorNombre: receiver?.name ?? "", receptorRfc: receiver?.rfc ?? "", contenido: { version: 1, issuer, receiver: receiver ?? null, items, totals } });
-      setSavedDraftGuid(saved.guid);
-      toast.success("Borrador guardado correctamente.");
-    } catch (error) { toast.error(error instanceof Error ? error.message : "No fue posible guardar el borrador."); }
+      await saveQuote({ emisorGuid: issuer.guid, receptorNombre: receiver.name, receptorRfc: receiver.rfc, contenido: { receiver, items, vigencia, tiempoEntrega: tiempoEntrega.trim() } });
+      toast.success("Cotización generada.");
+      onQuoteSaved();
+    } catch (error) { toast.error(error instanceof Error ? error.message : "No fue posible generar la cotización."); }
     finally { setSavingDraft(false); }
   };
 
-  if (stampResult && issuer && receiver) return <StampedInvoicePage issuer={issuer} receiver={receiver} totals={totals} folioInterno={folioInterno} result={stampResult} onBack={onBack} />;
-  if (reviewing && issuer && receiver) return <InvoiceReviewPage issuer={issuer} receiver={receiver} items={items} totals={totals} satCatalogs={satCatalogs} folioInterno={folioInterno} onBack={() => setReviewing(false)} onCancel={onBack} onStamped={setStampResult} />;
+  if (stampResult && issuer && receiver) return <StampedInvoicePage issuer={issuer} receiver={receiver} totals={totals} folioInterno={stampResult.folio ?? folioInterno} result={stampResult} onBack={onBack} />;
+  if (reviewing && issuer && receiver) return <InvoiceReviewPage issuer={issuer} receiver={receiver} items={items} totals={totals} satCatalogs={satCatalogs} folioInterno={folioInterno} onBack={() => setReviewing(false)} onCancel={onBack} onStamped={setStampResult} cotizacionGuid={source?.bill ? source.quote.guid : undefined} />;
 
   return <div className="invoice-editor mx-auto w-full max-w-[88rem] pb-24">
-    <PanelPageHeader eyebrow="Operación fiscal" title="Nueva factura" description="Selecciona emisor y receptor, agrega los conceptos y continúa a la revisión fiscal." onBack={onBack} backLabel="Volver a comprobantes" action={<div className="hidden items-center gap-2 rounded-xl border border-[var(--color-border)] bg-white px-3 py-2 text-[.62rem] text-[var(--color-muted)] sm:flex"><span className={`size-1.5 rounded-full ${savedDraftGuid ? "bg-[var(--color-success)]" : "bg-[var(--color-accent)]"}`} /> {savedDraftGuid ? "Borrador guardado" : "Sin guardar"}</div>} />
+    {quoteOptionsOpen && <dialog ref={node => { if (node && !node.open) node.showModal(); }} onCancel={event => { event.preventDefault(); if (!savingDraft) setQuoteOptionsOpen(false); }} aria-labelledby="quote-options-title" className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-[var(--color-border)] bg-white p-6 shadow-xl backdrop:bg-black/40">
+      <form onSubmit={event => { event.preventDefault(); if (!savingDraft) void saveDraft(); }} className="grid gap-4">
+        <div><p className="section-kicker">Condiciones comerciales</p><h2 id="quote-options-title" className="mt-1 text-xl font-semibold">Generar cotización</h2><p className="mt-1 text-sm text-[var(--color-muted)]">Puedes añadir estos datos al PDF o dejarlos en blanco.</p></div>
+        <label className="grid gap-1 text-sm">Vigencia (opcional)<input type="date" value={vigencia} onChange={event => setVigencia(event.target.value)} className="rounded-xl border border-[var(--color-border)] p-2" /></label>
+        <label className="grid gap-1 text-sm">Tiempo de entrega (opcional)<input value={tiempoEntrega} maxLength={160} onChange={event => setTiempoEntrega(event.target.value)} placeholder="Ej. 8 días hábiles" className="rounded-xl border border-[var(--color-border)] p-2" /></label>
+        <div className="flex justify-end gap-3"><button type="button" disabled={savingDraft} onClick={() => setQuoteOptionsOpen(false)}>Cancelar</button><button type="submit" disabled={savingDraft} className="rounded-xl bg-[var(--color-accent)] px-4 py-2 font-semibold disabled:opacity-60">{savingDraft ? "Generando…" : "Generar cotización"}</button></div>
+      </form>
+    </dialog>}
+    <PanelPageHeader eyebrow="Operación fiscal" title="Nueva factura" description="Selecciona emisor y receptor, agrega los conceptos y continúa a la revisión fiscal." onBack={onBack} backLabel="Volver a comprobantes" />
 
     <section className="mt-5 rounded-2xl border border-[var(--color-border)] bg-white shadow-[0_6px_22px_rgba(20,59,53,.035)]">
       <header className="border-b border-[var(--color-border)] px-5 py-4"><p className="section-kicker">01 · Participantes</p><h3 className="mt-1 font-display text-lg font-semibold tracking-[-.025em]">Emisor y receptor</h3></header>
@@ -136,7 +146,7 @@ export function NewInvoicePage({ onBack }: NewInvoicePageProps) {
       <InvoiceSummary itemsCount={items.length} totals={totals} />
     </div>
 
-    <footer className="dashboard-action-bar border-t border-[var(--color-border)] bg-white/95 px-5 py-3 backdrop-blur sm:px-7"><div className="mx-auto flex max-w-[88rem] flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div className="flex items-center justify-between gap-4"><button type="button" onClick={onBack} className="inline-flex items-center gap-2 text-[.67rem] font-semibold text-[var(--color-muted)] hover:text-[var(--color-brand)]"><ArrowLeft size={15} /> Cancelar captura</button><span className="hidden items-center gap-2 border-l border-[var(--color-border)] pl-4 text-[.58rem] text-[var(--color-muted)] sm:flex"><span className={`size-1.5 rounded-full ${savedDraftGuid ? "bg-[var(--color-success)]" : "bg-[var(--color-accent)]"}`} /> {savedDraftGuid ? "Guardado en el servidor" : "Cambios sin guardar"}</span></div><div className="flex gap-2"><button type="button" onClick={saveDraft} disabled={savingDraft} className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--color-paper)] px-5 text-[.67rem] font-semibold text-[var(--color-brand)] disabled:opacity-60 sm:flex-none"><FileText size={15} /> {savingDraft ? "Guardando..." : "Guardar borrador"}</button><button type="button" onClick={reviewInvoice} className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--color-accent)] px-6 text-[.67rem] font-bold text-[var(--color-brand-deep)] shadow-[0_8px_20px_rgba(247,183,51,.22)] sm:flex-none"><FileCheck2 size={16} /> Revisar y timbrar</button></div></div></footer>
+    <footer className="dashboard-action-bar border-t border-[var(--color-border)] bg-white/95 px-5 py-3 backdrop-blur sm:px-7"><div className="mx-auto flex max-w-[88rem] flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div className="flex items-center justify-between gap-4"><button type="button" onClick={onBack} className="inline-flex items-center gap-2 text-[.67rem] font-semibold text-[var(--color-muted)] hover:text-[var(--color-brand)]"><ArrowLeft size={15} /> Cancelar captura</button></div><div className="flex gap-2"><button type="button" onClick={() => { if (!issuer || !receiver || !items.length) { toast.warning("Selecciona el emisor, el cliente y agrega al menos un concepto."); return; } setQuoteOptionsOpen(true); }} disabled={savingDraft} className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--color-paper)] px-5 text-[.67rem] font-semibold text-[var(--color-brand)] disabled:opacity-60 sm:flex-none"><FileText size={15} /> {savingDraft ? "Generando…" : "Generar Cotización"}</button><button type="button" onClick={reviewInvoice} className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--color-accent)] px-6 text-[.67rem] font-bold text-[var(--color-brand-deep)] shadow-[0_8px_20px_rgba(247,183,51,.22)] sm:flex-none"><FileCheck2 size={16} /> Revisar y timbrar</button></div></div></footer>
     {conceptModalOpen && <ConceptEditorModalV2 initialItem={editingItem} unitOptions={catalogOptions(satCatalogs.unidades)} onSave={(item) => { setItems((current) => editingItem ? current.map((existing) => existing.id === item.id ? item : existing) : [...current, item]); setEditingItem(undefined); }} onClose={() => { setConceptModalOpen(false); setEditingItem(undefined); }} />}
   </div>;
 }
@@ -223,7 +233,7 @@ function SortableConceptRow({ item, index, onEdit, onDelete }: { item: InvoiceIt
   return <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={`flex items-start gap-3 bg-white px-5 py-4 ${isDragging ? "relative z-10 shadow-xl" : ""}`}><button type="button" className="mt-0.5 grid size-8 shrink-0 touch-none place-items-center rounded-lg bg-[var(--color-paper)] text-[var(--color-muted)]" aria-label={`Ordenar concepto ${index + 1}`} {...attributes} {...listeners}><GripVertical size={16} /></button><span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg bg-[var(--color-success-soft)] text-[.6rem] font-bold text-[var(--color-success)]">{String(index + 1).padStart(2, "0")}</span><button type="button" onClick={onEdit} className="min-w-0 flex-1 text-left"><strong className="block whitespace-normal break-words text-[.7rem] leading-5">{item.description}</strong><p className="mt-1 whitespace-normal break-words text-[.58rem] leading-4 text-[var(--color-muted)]">{item.internalCode && `${item.internalCode} · `}{item.satCode} · {item.satName} · {item.quantity} × {currency.format(item.unitPrice)} · IVA {item.taxRate}%{item.discount > 0 && ` · Desc. ${currency.format(item.discount)}`}</p></button><strong className="pt-1 text-[.7rem] text-[var(--color-brand)]">{currency.format(Math.max(0, item.quantity * item.unitPrice - item.discount) * (1 + item.taxRate / 100))}</strong><button type="button" onClick={onDelete} className="grid size-8 shrink-0 place-items-center rounded-lg text-[#b65349] hover:bg-[#fff0ee]"><Trash2 size={14} /></button></div>;
 }
 
-function InvoiceReviewPage({ issuer, receiver, items, totals, satCatalogs, folioInterno, onBack, onCancel, onStamped }: { issuer: FiscalEntity; receiver: Receiver; items: InvoiceItem[]; totals: { gross: number; discounts: number; subtotal: number; taxes: number; total: number }; satCatalogs: SatInvoiceCatalogs; folioInterno: string; onBack: () => void; onCancel: () => void; onStamped: (result: StampInvoiceResult) => void }) {
+function InvoiceReviewPage({ issuer, receiver, items, totals, satCatalogs, folioInterno, onBack, onCancel, onStamped, cotizacionGuid }: { cotizacionGuid?: string; issuer: FiscalEntity; receiver: Receiver; items: InvoiceItem[]; totals: { gross: number; discounts: number; subtotal: number; taxes: number; total: number }; satCatalogs: SatInvoiceCatalogs; folioInterno: string; onBack: () => void; onCancel: () => void; onStamped: (result: StampInvoiceResult) => void }) {
   const [cfdiUse, setCfdiUse] = useState("G03");
   const [paymentMethod, setPaymentMethod] = useState("PUE");
   const [paymentForm, setPaymentForm] = useState("03");
@@ -318,7 +328,7 @@ function InvoiceReviewPage({ issuer, receiver, items, totals, satCatalogs, folio
 
     setStamping(true);
     try {
-      const result = await stampInvoice(payload);
+      const result = await stampInvoice(payload, cotizacionGuid);
       toast.success("CFDI timbrado correctamente.");
       onStamped(result);
     } catch (error) {

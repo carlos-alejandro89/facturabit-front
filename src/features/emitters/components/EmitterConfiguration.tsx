@@ -6,7 +6,7 @@ import type { EmitterSummary } from "./EmitterCard";
 import { AddEmitterForm } from "./AddEmitterForm";
 import { deleteDigitalCertificate, getDigitalCertificates, uploadDigitalCertificate, type CertificateInfo, type DigitalCertificateRecord } from "../services/certificateService";
 import { CertificatePanelSkeleton } from "../../../shared/components/Skeleton";
-import { updateFiscalEntityVisualIdentity } from "../services/emitterService";
+import { issuerFolios, updateFiscalEntityVisualIdentity } from "../services/emitterService";
 
 interface EmitterConfigurationProps {
   emitter: EmitterSummary;
@@ -27,6 +27,32 @@ export function EmitterConfiguration({ emitter, onBack, onUpdated }: EmitterConf
   const [isLoadingCertificates, setIsLoadingCertificates] = useState(false);
   const [showCertificateForm, setShowCertificateForm] = useState(false);
   const [deletingCertificateId, setDeletingCertificateId] = useState<number>();
+  const [nextFolios, setNextFolios] = useState<{ cfdi: number; cotizacion: number }>();
+  const [folioInputs, setFolioInputs] = useState({ cfdi: "", cotizacion: "" });
+  const [savingFolios, setSavingFolios] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    issuerFolios(emitter.id, undefined, controller.signal).then(setNextFolios).catch((error: Error) => {
+      if (!controller.signal.aborted) toast.error(error.message);
+    });
+    return () => controller.abort();
+  }, [emitter.id]);
+
+  async function saveFolios(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSavingFolios(true);
+    try {
+      await issuerFolios(emitter.id, {
+        cfdi: folioInputs.cfdi ? Number(folioInputs.cfdi) : null,
+        cotizacion: folioInputs.cotizacion ? Number(folioInputs.cotizacion) : null,
+      });
+      setNextFolios(await issuerFolios(emitter.id));
+      setFolioInputs({ cfdi: "", cotizacion: "" });
+      toast.success("Folios actualizados.");
+    } catch (error) { toast.error(error instanceof Error ? error.message : "No se pudieron guardar los folios."); }
+    finally { setSavingFolios(false); }
+  }
+
   const [pdfTemplate, setPdfTemplate] = useState<"clasica" | "carti-verde" | "softi">(emitter.pdfTemplate || "carti-verde");
   const [logoBase64, setLogoBase64] = useState(emitter.logoBase64 ?? "");
   const [savingIdentity, setSavingIdentity] = useState(false);
@@ -216,6 +242,20 @@ export function EmitterConfiguration({ emitter, onBack, onUpdated }: EmitterConf
             </div>
           )}
         </section>)}
+
+        {activeSection === "identity" && <form onSubmit={saveFolios} className="mb-4 rounded-2xl border border-[var(--color-border)] bg-white p-5">
+          <h3 className="font-semibold text-[var(--color-brand)]">Folios por razón social</h3>
+          <p className="mt-1 text-xs text-[var(--color-muted)]">Deja el campo vacío para conservar la secuencia actual. Si no se ha configurado, inicia en 1.</p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            {(["cfdi", "cotizacion"] as const).map(tipo => <label key={tipo} className="grid gap-1 text-xs font-semibold">
+              {tipo === "cfdi" ? "Próximo folio CFDI" : "Próximo folio de cotización"}
+              <input type="number" min={nextFolios?.[tipo] ?? 1} max={999999999999999} step={1} className="rounded-xl border border-[var(--color-border)] p-2"
+                placeholder={String(nextFolios?.[tipo] ?? 1)} value={folioInputs[tipo]}
+                onChange={event => setFolioInputs(current => ({ ...current, [tipo]: event.target.value }))} />
+            </label>)}
+          </div>
+          <button type="submit" disabled={savingFolios || (!folioInputs.cfdi && !folioInputs.cotizacion)} className="mt-4 rounded-xl bg-[var(--color-brand)] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">Guardar folios</button>
+        </form>}
 
         {activeSection === "identity" && (
         <section className="overflow-hidden rounded-2xl border border-[var(--color-border)] bg-white">

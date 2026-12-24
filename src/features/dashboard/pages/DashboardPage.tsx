@@ -26,6 +26,8 @@ import { useInitialLoading } from "../../../shared/hooks/useInitialLoading";
 import { EmittersPage } from "../../emitters/pages/EmittersPage";
 import { DocumentsPage } from "../../documents/pages/DocumentsPage";
 import { ApiIntegrationsPage } from "../../integrations/pages/ApiIntegrationsPage";
+import { QuotesPage } from "../../invoices/pages/QuotesPage";
+import type { Quote } from "../../invoices/services/quoteService";
 import { NewInvoicePage } from "../../invoices/pages/NewInvoicePage";
 import { clearSession, getSession } from "../../auth/services/authService";
 import { createLogoutSoundDataUri } from "../../auth/utils/errorSound";
@@ -75,7 +77,8 @@ export function DashboardPage() {
   const [planActivated, setPlanActivated] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [activeView, setActiveView] = useState<"summary" | "documents" | "emitters" | "integrations" | "invoice">("summary");
+  const [activeView, setActiveView] = useState<"summary" | "documents" | "emitters" | "integrations" | "invoice" | "quotes">("summary");
+  const [quoteSource, setQuoteSource] = useState<{ quote: Quote; bill: boolean }>();
   const isInitialLoading = useInitialLoading();
   const [dashboardSummary, setDashboardSummary] = useState<DashboardSummary>();
   const [dashboardError, setDashboardError] = useState<string>();
@@ -154,6 +157,9 @@ export function DashboardPage() {
           <button type="button" onClick={() => { setActiveView("documents"); setShowPayment(false); setMobileMenuOpen(false); }} className={`sidebar-link w-full ${activeView === "documents" ? "active" : ""} ${sidebarCollapsed ? "justify-center px-0" : ""}`} title="Comprobantes">
             <ReceiptText /> {!sidebarCollapsed && <span>Comprobantes</span>}
           </button>
+          <button type="button" onClick={() => { setActiveView("quotes"); setShowPayment(false); setMobileMenuOpen(false); }} className={`sidebar-link w-full ${activeView === "quotes" ? "active" : ""} ${sidebarCollapsed ? "justify-center px-0" : ""}`} title="Cotizaciones">
+            <FileCheck2 /> {!sidebarCollapsed && <span>Cotizaciones</span>}
+          </button>
           <button type="button" onClick={() => { setActiveView("emitters"); setShowPayment(false); setMobileMenuOpen(false); }} className={`sidebar-link w-full ${activeView === "emitters" ? "active" : ""} ${sidebarCollapsed ? "justify-center px-0" : ""}`} title="Emisores">
             <Users /> {!sidebarCollapsed && <span>Emisores</span>}
           </button>
@@ -218,9 +224,11 @@ export function DashboardPage() {
               onComplete={completePayment}
             />
           ) : activeView === "invoice" ? (
-            <NewInvoicePage onBack={() => setActiveView("documents")} />
+            <NewInvoicePage source={quoteSource} onQuoteSaved={() => setActiveView("quotes")} onBack={() => setActiveView(quoteSource ? "quotes" : "documents")} />
+          ) : activeView === "quotes" ? (
+            <QuotesPage onCapture={(quote, bill) => { setQuoteSource({ quote, bill }); setActiveView("invoice"); }} />
           ) : activeView === "documents" ? (
-            <DocumentsPage onCreateInvoice={() => setActiveView("invoice")} />
+            <DocumentsPage onCreateInvoice={() => { setQuoteSource(undefined); setActiveView("invoice"); }} />
           ) : activeView === "emitters" ? (
             <EmittersPage />
           ) : activeView === "integrations" ? (
@@ -260,7 +268,7 @@ export function DashboardPage() {
                   <button
                     className="group relative inline-flex h-10 shrink-0 items-center gap-2.5 overflow-hidden rounded-xl bg-[var(--color-accent)] px-4 text-[.7rem] font-bold text-[var(--color-brand-deep)] shadow-[0_9px_22px_rgba(255,183,45,.2)] transition-all duration-300 ease-out hover:-translate-y-0.5 hover:shadow-[0_13px_28px_rgba(255,183,45,.34)] active:translate-y-0"
                     type="button"
-                    onClick={() => setActiveView("invoice")}
+                    onClick={() => { setQuoteSource(undefined); setActiveView("invoice"); }}
                   >
                     <span className="absolute inset-y-0 -left-10 w-7 -skew-x-12 bg-white/35 transition-all duration-500 ease-out group-hover:left-[115%]" />
                     <FilePlus2 className="relative transition-transform duration-300 group-hover:rotate-6 group-hover:scale-110" size={17} strokeWidth={1.8} />
@@ -353,7 +361,7 @@ export function DashboardPage() {
                       className="quick-action"
                       key={title as string}
                       onClick={() => {
-                        if (index === 0) setActiveView("invoice");
+                        if (index === 0) { setQuoteSource(undefined); setActiveView("invoice"); }
                         if (index === 1) setActiveView("documents");
                         if (index === 2) setActiveView("emitters");
                       }}

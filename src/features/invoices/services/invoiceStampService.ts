@@ -56,6 +56,7 @@ export interface StampInvoicePayload {
 }
 
 export interface StampInvoiceResult {
+  folio?: string;
   noCertificadoSat: string;
   noCertificadoEmisor: string;
   uuid: string;
@@ -69,13 +70,13 @@ export interface StampInvoiceResult {
 
 const apiUrl = (import.meta.env.VITE_API_URL ?? "http://localhost:5159").replace(/\/$/, "");
 
-export async function stampInvoice(payload: StampInvoicePayload): Promise<StampInvoiceResult> {
+export async function stampInvoice(payload: StampInvoicePayload, cotizacionGuid?: string): Promise<StampInvoiceResult> {
   const token = getSession()?.token;
   if (!token) throw new Error("Tu sesión expiró. Inicia sesión nuevamente.");
 
   let response: Response;
   try {
-    response = await fetch(`${apiUrl}/api/facturacion/emitir-cfdi`, {
+    response = await fetch(`${apiUrl}/api/facturacion/emitir-cfdi${cotizacionGuid ? `?cotizacionGuid=${encodeURIComponent(cotizacionGuid)}` : ""}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify(payload),
