@@ -1,14 +1,13 @@
 import { ChevronLeft, ChevronRight, Copy, EllipsisVertical, FileCheck2, FileText, Search } from "lucide-react";
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
 import { PanelPageHeader } from "../../../shared/components/PanelPageHeader";
-import { listQuotes, quotePdf, type Quote } from "../services/quoteService";
+import { listQuotes, type Quote } from "../services/quoteService";
+import { QuoteViewer } from "./QuoteViewer";
 
 export function QuotesPage({ onCapture }: { onCapture: (quote: Quote, bill: boolean) => void }) {
   const [quotes, setQuotes] = useState<Quote[]>();
   const [error, setError] = useState("");
-  const [preview, setPreview] = useState<{ url: string; folio: string }>();
-  const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<Quote>();
   const [filter, setFilter] = useState("Todas");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
@@ -30,15 +29,7 @@ export function QuotesPage({ onCapture }: { onCapture: (quote: Quote, bill: bool
     });
     return () => controller.abort();
   }, []);
-  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
-
-  async function view(quote: Quote) {
-    setBusy(true);
-    try {
-      setPreview({ url: URL.createObjectURL(await quotePdf(quote.guid)), folio: String(quote.folio).padStart(6, "0") });
-    } catch (err) { toast.error(err instanceof Error ? err.message : "No se pudo abrir el PDF."); }
-    finally { setBusy(false); }
-  }
+  if (preview) return <QuoteViewer quote={preview} onBack={() => setPreview(undefined)} />;
 
   return <section className="mx-auto w-full max-w-[88rem]">
     <PanelPageHeader eyebrow="Operación comercial" title="Cotizaciones" description="Consulta, imprime o convierte tus cotizaciones en factura." />
@@ -64,7 +55,7 @@ export function QuotesPage({ onCapture }: { onCapture: (quote: Quote, bill: bool
               <td className="px-5 py-4"><span className={`inline-flex rounded-full px-2.5 py-1 text-[.6rem] font-medium ${quote.facturada ? "bg-[var(--color-success-soft)] text-[var(--color-success)]" : "bg-[var(--color-paper)] text-[var(--color-brand)]"}`}>{quote.facturada ? "Facturada" : "Completada"}</span></td>
               <td className="relative px-5 py-4">
                 <div className={`absolute right-[3.65rem] top-1/2 z-10 flex -translate-y-1/2 items-center rounded-full border border-[var(--color-border)] bg-white p-1 shadow-[0_8px_24px_rgba(8,52,46,.12)] transition-all duration-200 ease-out ${open ? "visible translate-x-0 opacity-100" : "invisible translate-x-2 opacity-0"}`}>
-                  <span className="group/action relative"><button type="button" aria-label="Ver cotización" className={`${actionClass} text-[#c84b3f] hover:bg-[#fff0ed]`} disabled={busy} onClick={() => { setMenu(undefined); void view(quote); }}><FileText size={15} strokeWidth={1.8} /></button><span aria-hidden="true" className={tooltipClass}>Ver cotización</span></span>
+                  <span className="group/action relative"><button type="button" aria-label="Ver cotización" className={`${actionClass} text-[#c84b3f] hover:bg-[#fff0ed]`} onClick={() => { setMenu(undefined); setPreview(quote); }}><FileText size={15} strokeWidth={1.8} /></button><span aria-hidden="true" className={tooltipClass}>Ver cotización</span></span>
                   <span className="group/action relative"><button type="button" aria-label="Facturar" className={`${actionClass} text-[var(--color-success)] hover:bg-[var(--color-success-soft)]`} disabled={quote.facturada} onClick={() => onCapture(quote, true)}><FileCheck2 size={15} strokeWidth={1.8} /></button><span aria-hidden="true" className={tooltipClass}>Facturar</span></span>
                   <span className="group/action relative"><button type="button" aria-label="Clonar" className={`${actionClass} text-[var(--color-brand)] hover:bg-[var(--color-success-soft)]`} onClick={() => onCapture(quote, false)}><Copy size={15} strokeWidth={1.8} /></button><span aria-hidden="true" className={tooltipClass}>Clonar</span></span>
                 </div>
@@ -85,11 +76,5 @@ export function QuotesPage({ onCapture }: { onCapture: (quote: Quote, bill: bool
         </div>
       </footer>
     </section>
-    {preview && <div role="dialog" aria-modal="true" aria-label="Visor de cotización" className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4">
-      <div className="w-full max-w-5xl rounded-2xl bg-white p-4">
-        <header className="mb-3 flex items-center justify-between gap-3"><strong>Cotización {preview.folio}</strong><div className="flex gap-4 text-sm"><a href={preview.url} download={`Cotizacion-${preview.folio}.pdf`}>Descargar PDF</a><button type="button" onClick={() => setPreview(undefined)}>Cerrar</button></div></header>
-        <iframe src={preview.url} title="PDF de la cotización (incluye impresión)" className="h-[75vh] w-full rounded-lg border" />
-      </div>
-    </div>}
   </section>;
 }

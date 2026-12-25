@@ -26,6 +26,12 @@ export async function listQuotes(signal: AbortSignal): Promise<Quote[]> {
 export async function saveQuote(payload: { emisorGuid: string; receptorNombre: string; receptorRfc: string; contenido: QuoteContent }): Promise<Quote> {
   return (await request("", { method: "POST", body: JSON.stringify(payload) })).json();
 }
-export async function quotePdf(guid: string): Promise<Blob> {
-  return (await request(`/${encodeURIComponent(guid)}/pdf`)).blob();
+export async function quotePdf(guid: string, signal?: AbortSignal): Promise<Blob> {
+  return (await request(`/${encodeURIComponent(guid)}/pdf`, { signal })).blob();
+}
+export async function quoteRecipient(guid: string, signal: AbortSignal): Promise<{ email?: string | null }> {
+  return (await request(`/${encodeURIComponent(guid)}/correo`, { signal })).json();
+}
+export async function emailQuote(guid: string, destinatarios: string[]): Promise<void> {
+  await request(`/${encodeURIComponent(guid)}/correo`, { method: "POST", body: JSON.stringify({ destinatarios }) });
 }

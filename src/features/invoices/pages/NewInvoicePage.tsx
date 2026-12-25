@@ -1,7 +1,7 @@
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ArrowLeft, BadgeCheck, Building2, Check, ChevronDown, Download, ExternalLink, FileCheck2, FileText, GripVertical, Mail, PackagePlus, Plus, Printer, ReceiptText, Search, Sparkles, Trash2, UserRoundPlus, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowLeft, BadgeCheck, Building2, Check, ChevronDown, Download, FileCheck2, FileText, GripVertical, Mail, PackagePlus, Plus, ReceiptText, Search, Sparkles, Trash2, UserRoundPlus, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { PanelPageHeader } from "../../../shared/components/PanelPageHeader";
@@ -10,6 +10,8 @@ import { getSatRegimenesFiscales, type SatRegimenFiscal } from "../../emitters/s
 import { searchSatProducts, type SatProduct } from "../services/satProductService";
 import { getInvoiceSatCatalogs, type SatInvoiceCatalogs } from "../services/satCatalogService";
 import { saveQuote, type Quote } from "../services/quoteService";
+import { QuoteViewer } from "./QuoteViewer";
+import { DocumentPdfViewer } from "./DocumentPdfViewer";
 import { createReceiver, searchReceivers, type Receiver } from "../services/receiverService";
 import { downloadStampedPdf, downloadStampedXml, pdfDataUrl, stampInvoice, type StampInvoicePayload, type StampInvoiceResult } from "../services/invoiceStampService";
 
@@ -46,6 +48,7 @@ export function NewInvoicePage({ onBack, onQuoteSaved, source }: NewInvoicePageP
   const [vigencia, setVigencia] = useState("");
   const [tiempoEntrega, setTiempoEntrega] = useState("");
   const [savingDraft, setSavingDraft] = useState(false);
+  const [savedQuote, setSavedQuote] = useState<Quote>();
   const [satCatalogs, setSatCatalogs] = useState<SatInvoiceCatalogs>(emptyCatalogs);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
@@ -102,13 +105,15 @@ export function NewInvoicePage({ onBack, onQuoteSaved, source }: NewInvoicePageP
     if (!issuer || !receiver || !items.length) return toast.warning("Selecciona el emisor, el cliente y agrega al menos un concepto.");
     setSavingDraft(true);
     try {
-      await saveQuote({ emisorGuid: issuer.guid, receptorNombre: receiver.name, receptorRfc: receiver.rfc, contenido: { receiver, items, vigencia, tiempoEntrega: tiempoEntrega.trim() } });
+      const result = await saveQuote({ emisorGuid: issuer.guid, receptorNombre: receiver.name, receptorRfc: receiver.rfc, contenido: { receiver, items, vigencia, tiempoEntrega: tiempoEntrega.trim() } });
+      setQuoteOptionsOpen(false);
+      setSavedQuote(result);
       toast.success("Cotización generada.");
-      onQuoteSaved();
     } catch (error) { toast.error(error instanceof Error ? error.message : "No fue posible generar la cotización."); }
     finally { setSavingDraft(false); }
   };
 
+  if (savedQuote) return <QuoteViewer quote={savedQuote} onBack={onQuoteSaved} />;
   if (stampResult && issuer && receiver) return <StampedInvoicePage issuer={issuer} receiver={receiver} totals={totals} folioInterno={stampResult.folio ?? folioInterno} result={stampResult} onBack={onBack} />;
   if (reviewing && issuer && receiver) return <InvoiceReviewPage issuer={issuer} receiver={receiver} items={items} totals={totals} satCatalogs={satCatalogs} folioInterno={folioInterno} onBack={() => setReviewing(false)} onCancel={onBack} onStamped={setStampResult} cotizacionGuid={source?.bill ? source.quote.guid : undefined} />;
 
@@ -368,19 +373,9 @@ function InvoiceReviewPage({ issuer, receiver, items, totals, satCatalogs, folio
 }
 
 function StampedInvoicePage({ issuer, receiver, totals, folioInterno, result, onBack }: { issuer: FiscalEntity; receiver: Receiver; totals: { total: number }; folioInterno: string; result: StampInvoiceResult; onBack: () => void }) {
-  const [zoom, setZoom] = useState(100);
-  const pdfPath = pdfDataUrl(result);
-  const pdfUrl = pdfPath ? `${pdfPath}#toolbar=0&navpanes=0&zoom=${zoom}` : "";
-  const printPdf = () => {
-    if (!pdfPath) return toast.warning("El PDF del comprobante no está disponible.");
-    const win = window.open(pdfPath, "_blank", "noopener,noreferrer");
-    if (!win) toast.warning("Permite ventanas emergentes para imprimir el PDF.");
-  };
   return <div className="mx-auto w-full max-w-[92rem] pb-8">
     <PanelPageHeader eyebrow="CFDI timbrado" title="Factura emitida correctamente" description="El comprobante quedó disponible para consulta, descarga y envío." onBack={onBack} backLabel="Volver a comprobantes" action={<span className="inline-flex items-center gap-2 rounded-full bg-[var(--color-success-soft)] px-4 py-2 text-[.64rem] font-bold text-[var(--color-success)]"><BadgeCheck size={15} /> Vigente</span>} />
-    <section className="mt-5 overflow-hidden rounded-[1.5rem] border border-[var(--color-border)] bg-white shadow-[0_14px_45px_rgba(16,68,60,.08)]">
-      <div className="grid lg:grid-cols-[21rem_minmax(0,1fr)]">
-        <aside className="border-b border-[var(--color-border)] p-5 lg:border-b-0 lg:border-r">
+    <DocumentPdfViewer pdfPath={pdfDataUrl(result) ?? ""} title="Representación impresa del CFDI" sidebar={<>
           <div className="rounded-2xl bg-[linear-gradient(145deg,var(--color-brand),var(--color-brand-deep))] p-5 text-white">
             <span className="grid size-11 place-items-center rounded-xl bg-white/10 text-[var(--color-mint)]"><FileCheck2 size={21} /></span>
             <p className="mt-5 text-[.55rem] font-bold uppercase tracking-[.14em] text-[var(--color-mint)]">Folio fiscal</p>
@@ -396,22 +391,7 @@ function StampedInvoicePage({ issuer, receiver, totals, folioInterno, result, on
             <button type="button" onClick={() => downloadStampedXml(result, folioInterno)} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-[var(--color-border)] text-[.67rem] font-semibold text-[var(--color-brand)]"><FileText size={15} /> Descargar XML</button>
             <button type="button" onClick={() => toast.success(`Comprobante preparado para enviarse a ${receiver.email || "correo del receptor"}.`)} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-[var(--color-border)] text-[.67rem] font-semibold text-[var(--color-brand)]"><Mail size={15} /> Enviar por correo</button>
           </div>
-        </aside>
-        <div className="min-w-0 bg-[var(--color-paper)]/55">
-          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border)] bg-white px-5 py-3">
-            <div><p className="section-kicker">Vista previa</p><strong className="mt-1 block text-xs">Representación impresa del CFDI</strong></div>
-            <div className="flex items-center gap-1 rounded-xl border border-[var(--color-border)] bg-white p-1">
-              <button type="button" onClick={() => setZoom((value) => Math.max(50, value - 10))} className="grid size-8 place-items-center rounded-lg hover:bg-[var(--color-paper)]" title="Alejar"><ZoomOut size={15} /></button>
-              <span className="w-12 text-center text-[.6rem] font-semibold text-[var(--color-muted)]">{zoom}%</span>
-              <button type="button" onClick={() => setZoom((value) => Math.min(180, value + 10))} className="grid size-8 place-items-center rounded-lg hover:bg-[var(--color-paper)]" title="Acercar"><ZoomIn size={15} /></button>
-              <button type="button" onClick={printPdf} className="grid size-8 place-items-center rounded-lg hover:bg-[var(--color-paper)]" title="Abrir para imprimir"><Printer size={15} /></button>
-              <button type="button" onClick={printPdf} className="grid size-8 place-items-center rounded-lg hover:bg-[var(--color-paper)]" title="Abrir PDF"><ExternalLink size={15} /></button>
-            </div>
-          </header>
-          <div className="h-[calc(100vh-15rem)] min-h-[38rem] p-4 sm:p-6">{pdfUrl ? <iframe key={pdfUrl} src={pdfUrl} title="Visor de factura timbrada" className="h-full w-full rounded-xl border border-[var(--color-border)] bg-white shadow-[0_10px_30px_rgba(12,52,47,.1)]" /> : <div className="grid h-full place-items-center rounded-xl border border-dashed border-[var(--color-border)] bg-white text-xs text-[var(--color-muted)]">El PDF no está disponible.</div>}</div>
-        </div>
-      </div>
-    </section>
+    </>} />
   </div>;
 }
 
